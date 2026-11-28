@@ -130,7 +130,10 @@ def run_insights_connection(context: WorkflowContext) -> WorkflowResult:
                     detail_codes = BannerDetailCodeParameters.from_inputs(
                         context.parameters.get("detail_codes", ", ".join(query.default_detail_codes)),
                     )
-                rendered_sql = query.render_sql(term_code, activity=activity, detail_codes=detail_codes)
+                rendered_sql = query.render_sql(
+                    term_code, activity=activity, detail_codes=detail_codes,
+                    hold_cutoff=context.parameters.get("hold_cutoff"),
+                )
             except ValueError as error:
                 raise InsightsConfigurationError(str(error)) from None
             selected_path = context.parameters.get("output_path")
@@ -162,8 +165,6 @@ def run_insights_connection(context: WorkflowContext) -> WorkflowResult:
                     )
                 elif query.paged_report:
                     result = extract_paged_report(client, rendered_sql, progress=context.progress)
-                    # Retain the selected environment in the saved review, not just its filename.
-                    result.insert(0, "Environment", settings.environment)
                 else:
                     result = (
                         client.run_sql(rendered_sql)
@@ -171,6 +172,8 @@ def run_insights_connection(context: WorkflowContext) -> WorkflowResult:
                     )
                 if query.result_count_column is not None and detail_codes is None:
                     result = checked_report_result(result, query.result_count_column)
+                if query.include_environment:
+                    result.insert(0, "Environment", settings.environment)
                 _export_query(result, output_path)
                 return WorkflowResult(
                     True,

@@ -309,6 +309,13 @@ source-count check rejects incomplete API results before saving. See
 [loan selection rules](../../query/AR/loans/README.md). The term is validated and inserted as a quoted SQL
 literal; no raw free-form SQL is accepted from the interface.
 
+**Connections → SFRA — Student Financial Responsibility Agreement** exports one
+row per current CWID from the selected Banner terms. Enter one term or a
+comma-separated list and choose the inclusive AB hold cutoff in the calendar.
+**Use today** selects today's date. The app restores the last chosen cutoff
+for this workstation user until they choose a different date. See the
+[SFRA query rules](../../query/AR/sfra/README.md).
+
 In **0.29.0**, **Connections → Late fees — Student detail and population
 verification** exports all stored late-fee populations and shared staff-waiver
 lists directly through the existing Insights connection. Choose TEST or PROD,
