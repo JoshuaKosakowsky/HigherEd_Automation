@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import date
 from pathlib import Path
 
 from shared.insights.banner_activity import BannerActivityParameters, BannerDetailCodeParameters
+from shared.insights.paged_report import ROW_COUNT, ROW_NUMBER
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
@@ -25,6 +27,8 @@ class InsightsQuery:
     allowed_term_suffixes: tuple[str, ...] = ()
     default_detail_codes: tuple[str, ...] = ()
     paged_report: bool = False
+    include_environment: bool = False
+    requires_sfra_parameters: bool = False
 
     @property
     def sql_path(self) -> Path:
@@ -34,9 +38,12 @@ class InsightsQuery:
         self, term_code: str | None = None, *,
         activity: BannerActivityParameters | None = None,
         detail_codes: BannerDetailCodeParameters | None = None,
+        hold_cutoff: str | None = None,
     ) -> str:
         """Render only the explicitly supported, validated report parameters."""
         sql = self.sql_path.read_text(encoding="utf-8")
+        if hold_cutoff is not None and not self.requires_sfra_parameters:
+            raise ValueError("This query does not take an AB hold cutoff date.")
         if self.default_detail_codes:
             if detail_codes is None or activity is not None or term_code is not None:
                 raise ValueError("Enter detail codes for this all-date report.")
@@ -49,12 +56,14 @@ class InsightsQuery:
             return activity.render_sql(sql)
         if activity is not None:
             raise ValueError("This query does not take feed dates or detail codes.")
+        if self.requires_sfra_parameters:
+            return _render_sfra_sql(sql, term_code, hold_cutoff)
         if self.term_variable is None:
             if term_code is not None:
                 raise ValueError("This query does not take a term.")
             return sql
         term = (term_code or "").strip()
-        if len(term) != 6 or not term.isascii() or not term.isdecimal():
+        if not _is_banner_term(term):
             raise ValueError("Enter a six-digit Banner term code.")
         if self.fall_term_only and not term.endswith("80"):
             raise ValueError("Enter a Fall Banner term ending in 80.")
@@ -70,7 +79,50 @@ class InsightsQuery:
         return rendered
 
 
+def _is_banner_term(term: str) -> bool:
+    return len(term) == 6 and term.isascii() and term.isdecimal()
+
+
+def _render_sfra_sql(sql: str, term_codes: str | None, hold_cutoff: str | None) -> str:
+    terms = dict.fromkeys(part.strip() for part in (term_codes or "").split(","))
+    if not all(_is_banner_term(term) for term in terms):
+        raise ValueError("Enter one or more six-digit Banner term codes, separated by commas.")
+    try:
+        cutoff = date.fromisoformat(hold_cutoff or "")
+        if cutoff.isoformat() != hold_cutoff:
+            raise ValueError
+    except (TypeError, ValueError):
+        raise ValueError("Enter a valid AB hold cutoff date as YYYY-MM-DD.") from None
+    for marker, literal in (
+        ("{{term_codes}}", ", ".join(f"'{term}'" for term in terms)),
+        ("{{hold_cutoff}}", f"'{cutoff.isoformat()}'"),
+    ):
+        if marker not in sql:
+            raise ValueError("The SFRA query is missing a required parameter.")
+        sql = sql.replace(marker, literal)
+    if "{{" in sql or "}}" in sql or "[[" in sql:
+        raise ValueError("The SFRA query has an unsupported parameter.")
+    # Keep the native Insights question at three columns. The app needs the
+    # two window columns to verify that it saves a complete paged export.
+    native_query = sql.strip().removesuffix(";")
+    return (
+        'SELECT sfra.*,\n'
+        f'    ROW_NUMBER() OVER (ORDER BY sfra.id) AS "{ROW_NUMBER}",\n'
+        f'    COUNT(*) OVER () AS "{ROW_COUNT}"\n'
+        f'FROM (\n{native_query}\n) AS sfra'
+    )
+
+
 QUERIES: tuple[InsightsQuery, ...] = (
+    InsightsQuery(
+        "sfra_eligible_students", "SFRA", "Student Financial Responsibility Agreement",
+        "AR/sfra/eligible_students_insights.sql",
+        "One row per current CWID with a qualifying registration group in any selected term. "
+        "Excludes students with an AB hold starting on or after the cutoff. "
+        "Keep the first run's cutoff date for later runs in the same cycle.",
+        requires_sfra_parameters=True, administrator_only=True, paged_report=True,
+        result_count_column=ROW_COUNT,
+    ),
     InsightsQuery(
         "prior_term_nonpayment", "Holds", "Prior-term nonpayment review",
         "AR/holds/prior_term_nonpayment.sql",
@@ -89,6 +141,7 @@ QUERIES: tuple[InsightsQuery, ...] = (
         "in Excel to review a specific run. Amounts repeat across populations; do not total all rows.",
         term_variable="review_term", allowed_term_suffixes=("10", "55", "80"),
         administrator_only=True, result_count_column="Report Row Count", paged_report=True,
+        include_environment=True,
     ),
     InsightsQuery(
         "term_balances_no_au", "Holds", "Term balances > 0 and no AU hold",

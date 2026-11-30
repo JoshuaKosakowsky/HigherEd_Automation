@@ -22,6 +22,7 @@ class AccountsReceivableQueryDocumentationTests(unittest.TestCase):
             "term_corrections": "validate_term_corrections_schema.sql",
             "canadian_tax": "validate_canadian_tax_schema.sql",
             "late_fees": "validate_late_fee_schema.sql",
+            "sfra": "validate_sfra_schema.sql",
         }
 
         self.assertTrue((AR_QUERY_ROOT / "README.md").is_file())

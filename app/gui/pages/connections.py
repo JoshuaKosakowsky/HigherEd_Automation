@@ -7,13 +7,14 @@ from datetime import datetime
 from pathlib import Path
 from typing import Callable
 
-from PySide6.QtCore import QDate, Qt, QTimer, Signal
+from PySide6.QtCore import QDate, QSettings, Qt, QTimer, Signal
 from PySide6.QtWidgets import (
-    QFileDialog, QComboBox, QDateEdit, QDialog, QDialogButtonBox, QFormLayout,
+    QFileDialog, QCalendarWidget, QComboBox, QDateEdit, QDialog, QDialogButtonBox, QFormLayout,
     QHBoxLayout, QLineEdit, QMessageBox, QProgressBar, QScrollArea,
     QVBoxLayout, QWidget,
 )
 
+from app.gui import APP_NAME
 from app.gui.models import WorkflowContext, WorkflowDefinition, WorkflowMode
 from app.gui.parameter_defaults import ParameterDefaults
 from app.gui.services.execution import WorkflowExecutor
@@ -26,6 +27,9 @@ from shared.insights.banner_activity import BannerActivityParameters, BannerDeta
 from shared.insights.query_catalog import QUERIES, get_query
 
 
+_SFRA_CUTOFF_KEY = "insights/sfra_hold_cutoff"
+
+
 def _current_month_start() -> str:
     today = QDate.currentDate()
     return QDate(today.year(), today.month(), 1).toString("yyyy-MM-dd")
@@ -34,8 +38,17 @@ def _current_month_start() -> str:
 class ConnectionsPage(QScrollArea):
     busy_changed = Signal(bool)
 
-    def __init__(self, parent, executor: WorkflowExecutor, authorize: Callable[[], bool]):
+    def __init__(
+        self, parent, executor: WorkflowExecutor, authorize: Callable[[], bool], *,
+        settings: QSettings | None = None,
+    ):
         super().__init__(parent)
+        self._settings = settings if settings is not None else QSettings(
+            QSettings.Scope.UserScope, "HigherEdAutomation", APP_NAME, self,
+        )
+        self._sfra_hold_cutoff = QDate.fromString(
+            self._settings.value(_SFRA_CUTOFF_KEY, "", type=str), Qt.DateFormat.ISODate,
+        )
         self.executor = executor
         self.authorize = authorize
         self.result_queue = None
@@ -138,6 +151,21 @@ class ConnectionsPage(QScrollArea):
         self.term.setPlaceholderText("Six-digit term, for example 202680")
         export.addWidget(self.term_label)
         export.addWidget(self.term)
+        self.sfra_inputs = QWidget()
+        sfra_form = QFormLayout(self.sfra_inputs)
+        sfra_form.setContentsMargins(0, 0, 0, 0)
+        self.sfra_terms = QLineEdit()
+        self.sfra_terms.setAccessibleName("SFRA Banner terms separated by commas")
+        self.sfra_terms.setPlaceholderText("For example, 202710 or 202710, 202755")
+        sfra_form.addRow("Banner terms (comma-separated)", self.sfra_terms)
+        self.sfra_cutoff_button = button("", self._choose_sfra_cutoff)
+        self._show_sfra_cutoff()
+        cutoff_controls = QHBoxLayout()
+        cutoff_controls.addWidget(self.sfra_cutoff_button)
+        cutoff_controls.addWidget(button("Use today", lambda: self._save_sfra_cutoff(QDate.currentDate())))
+        cutoff_controls.addStretch()
+        sfra_form.addRow("AB hold cutoff date (inclusive)", cutoff_controls)
+        export.addWidget(self.sfra_inputs)
         self.activity_inputs = QWidget()
         activity_form = QFormLayout(self.activity_inputs)
         activity_form.setContentsMargins(0, 0, 0, 0)
@@ -194,12 +222,44 @@ class ConnectionsPage(QScrollArea):
         self._refresh_query()
         self._refresh()
 
+    def _show_sfra_cutoff(self) -> None:
+        text = self._sfra_hold_cutoff.toString(Qt.DateFormat.ISODate) or "Choose date…"
+        self.sfra_cutoff_button.setText(text)
+        self.sfra_cutoff_button.setAccessibleName(f"AB hold cutoff date (inclusive), {text}")
+
+    def _choose_sfra_cutoff(self) -> None:
+        dialog = QDialog(self)
+        dialog.setWindowTitle("AB hold cutoff date")
+        layout = QVBoxLayout(dialog)
+        calendar = QCalendarWidget(dialog)
+        calendar.setDateRange(QDate(1, 1, 1), QDate(9999, 12, 31))
+        calendar.setSelectedDate(self._sfra_hold_cutoff if self._sfra_hold_cutoff.isValid() else QDate.currentDate())
+        layout.addWidget(calendar)
+        controls = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
+        controls.accepted.connect(dialog.accept)
+        controls.rejected.connect(dialog.reject)
+        calendar.activated.connect(dialog.accept)
+        layout.addWidget(controls)
+        if dialog.exec() == QDialog.DialogCode.Accepted:
+            self._save_sfra_cutoff(calendar.selectedDate())
+        dialog.deleteLater()
+
+    def _save_sfra_cutoff(self, cutoff: QDate) -> None:
+        self._sfra_hold_cutoff = cutoff
+        self._show_sfra_cutoff()
+        self._settings.setValue(_SFRA_CUTOFF_KEY, cutoff.toString(Qt.DateFormat.ISODate))
+        self._settings.sync()
+        if self._settings.status() != QSettings.Status.NoError:
+            QMessageBox.warning(self, "SFRA cutoff could not be saved",
+                                "You can use this cutoff now. Choose it again if you reopen the app.")
+
     def _refresh_query(self) -> None:
         query = get_query(self.queries.currentData())
         self.query_description.setText(query.description)
         requires_term = query.term_variable is not None
         self.term_label.setVisible(requires_term)
         self.term.setVisible(requires_term)
+        self.sfra_inputs.setVisible(query.requires_sfra_parameters)
         self.activity_inputs.setVisible(query.requires_activity_parameters)
         self.all_date_inputs.setVisible(bool(query.default_detail_codes))
         if query.default_detail_codes and self._all_date_query_id != query.query_id:
@@ -213,6 +273,7 @@ class ConnectionsPage(QScrollArea):
             control.setEnabled(profile is not None and self.result_queue is None)
         self.queries.setEnabled(profile is not None and self.result_queue is None)
         self.term.setEnabled(profile is not None and self.result_queue is None)
+        self.sfra_inputs.setEnabled(profile is not None and self.result_queue is None)
         self.activity_inputs.setEnabled(profile is not None and self.result_queue is None)
         self.all_date_inputs.setEnabled(profile is not None and self.result_queue is None)
         self.save_login_button.setEnabled(self.result_queue is None)
@@ -304,6 +365,10 @@ class ConnectionsPage(QScrollArea):
             self.parameter_defaults.refresh()
             query = get_query(self.queries.currentData())
             term_code = self.term.text().strip() if query.term_variable else None
+            hold_cutoff = None
+            if query.requires_sfra_parameters:
+                term_code = self.sfra_terms.text().strip()
+                hold_cutoff = self._sfra_hold_cutoff.toString(Qt.DateFormat.ISODate)
             try:
                 activity = None
                 detail_codes = None
@@ -315,7 +380,7 @@ class ConnectionsPage(QScrollArea):
                     )
                 if query.default_detail_codes:
                     detail_codes = BannerDetailCodeParameters.from_inputs(self.all_date_detail_codes.text())
-                query.render_sql(term_code, activity=activity, detail_codes=detail_codes)
+                query.render_sql(term_code, activity=activity, detail_codes=detail_codes, hold_cutoff=hold_cutoff)
             except (OSError, ValueError) as error:
                 QMessageBox.warning(self, "Query input needed", str(error))
                 return
@@ -344,6 +409,8 @@ class ConnectionsPage(QScrollArea):
             }
             if term_code is not None:
                 parameters["term_code"] = term_code
+            if hold_cutoff is not None:
+                parameters["hold_cutoff"] = hold_cutoff
             if activity is not None:
                 parameters.update(
                     start_date=activity.start_date.isoformat(),

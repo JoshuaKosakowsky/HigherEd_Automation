@@ -76,10 +76,13 @@ These display changes do not modify shared calendar data or workflow rules.
   `progress.py` renders them in one shared Qt widget for all workflows.
 - workflow-specific service adapters translate form values into existing
   pipeline configuration. They do not reimplement processing rules.
-- `launcher/run_gui.ps1` starts the app with the repository virtual environment.
+- The Windows desktop shortcut uses the installed windowed interpreter to
+  launch the app in the repository's virtual environment. Rerun setup to
+  refresh the shortcut after a launcher update. Use
+  `launcher/run_gui.ps1 -Console` for a terminal launch.
 - Setup installs pinned `PySide6-Essentials` and verifies a real Qt window.
   The GUI launcher verifies native plugin initialization using
-  `app.gui.runtime_check` before starting windowed Python. Diagnostics go to
+  `app.gui.runtime_check` before opening the app. Diagnostics go to
   `%LOCALAPPDATA%\HigherEdAutomation\gui-runtime-check.log`.
   Run `setup.ps1 -RepairGui` to re-download the pinned GUI runtime when files
   are missing or damaged. See the root README's Qt troubleshooting instructions.
@@ -89,6 +92,10 @@ These display changes do not modify shared calendar data or workflow rules.
 
 The integrated workflows are:
 
+- **Check Scan Review** (`check_scan_review`) opens the PaperCut review queue.
+  Cashiers review check and backup pages, adjust redactions and confirm the
+  issuer, check number and Documents / Tests destination before saving. See the
+  [workflow guide](../../workflows/check_scanning/README.md).
 - **Set Up Report Watcher** (`setup_report_watcher`), calling the existing
   `setup/setup_report_filing_watcher.ps1` installer on Windows. It installs or
   updates the scheduled task for the signed-in employee, requests an immediate
@@ -301,6 +308,13 @@ window, and never infers a stop-out from missing Summer enrollment. Its
 source-count check rejects incomplete API results before saving. See
 [loan selection rules](../../query/AR/loans/README.md). The term is validated and inserted as a quoted SQL
 literal; no raw free-form SQL is accepted from the interface.
+
+**Connections → SFRA — Student Financial Responsibility Agreement** exports one
+row per current CWID from the selected Banner terms. Enter one term or a
+comma-separated list and choose the inclusive AB hold cutoff in the calendar.
+**Use today** selects today's date. The app restores the last chosen cutoff
+for this workstation user until they choose a different date. See the
+[SFRA query rules](../../query/AR/sfra/README.md).
 
 In **0.29.0**, **Connections → Late fees — Student detail and population
 verification** exports all stored late-fee populations and shared staff-waiver

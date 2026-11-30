@@ -16,8 +16,10 @@ import requests
 from openpyxl import load_workbook
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-from PySide6.QtWidgets import QApplication, QFileDialog, QFrame, QMessageBox
-from PySide6.QtCore import QDate
+from PySide6.QtWidgets import (
+    QApplication, QCalendarWidget, QDialog, QDialogButtonBox, QFileDialog, QFrame, QMessageBox, QPushButton,
+)
+from PySide6.QtCore import QDate, QSettings
 
 from app.gui.models import WorkflowContext, WorkflowMode, WorkflowResult
 from app.gui.pages.connections import ConnectionsPage
@@ -90,6 +92,8 @@ class InsightsQueryCatalogTests(unittest.TestCase):
                 elif query.default_detail_codes:
                     codes = BannerDetailCodeParameters(query.default_detail_codes)
                     self.assertNotIn("{{", query.render_sql(detail_codes=codes))
+                elif query.requires_sfra_parameters:
+                    self.assertNotIn("{{", query.render_sql("209910, 209955", hold_cutoff="2098-11-04"))
                 elif query.term_variable is None:
                     self.assertNotIn("{{", sql)
                 else:
@@ -602,9 +606,16 @@ class ConnectionsPageTests(unittest.TestCase):
         self.vault = vault_patch.start().return_value
         self.vault.load.return_value = None
         self.addCleanup(vault_patch.stop)
+        settings_dir = self.enterContext(tempfile.TemporaryDirectory())
+        self.settings_path = Path(settings_dir) / "preferences.ini"
+        self.page = self.make_page()
+
+    def make_page(self):
+        settings = QSettings(str(self.settings_path), QSettings.Format.IniFormat)
         with patch("app.gui.pages.connections.load_department_profiles", return_value=profiles()):
-            self.page = ConnectionsPage(None, self.executor, lambda: True)
-        self.addCleanup(self.page.deleteLater)
+            page = ConnectionsPage(None, self.executor, lambda: True, settings=settings)
+        self.addCleanup(page.deleteLater)
+        return page
 
     def test_initial_test_and_unconfigured_prod(self):
         self.assertEqual(self.page.mode.currentData(), "TEST")
@@ -661,6 +672,75 @@ class ConnectionsPageTests(unittest.TestCase):
         params = self.executor.run_async.call_args.args[1].parameters
         self.assertEqual(params["query_id"], "late_fee_student_review")
         self.assertEqual(params["term_code"], "202680")
+
+    def test_sfra_cutoff_is_required_and_today_stays_fixed_for_reruns(self):
+        self.assertTrue(self.page.sfra_inputs.isHidden())
+        self.page.queries.setCurrentIndex(self.page.queries.findData("sfra_eligible_students"))
+        self.assertFalse(self.page.sfra_inputs.isHidden())
+        self.assertTrue(self.page.term.isHidden())
+        self.assertTrue(self.page.activity_inputs.isHidden())
+        self.page.sfra_terms.setText("209910, 209955")
+        with patch.object(QMessageBox, "warning") as warning, patch.object(QFileDialog, "getSaveFileName") as save:
+            self.page._run("query_export")
+        warning.assert_called_once()
+        save.assert_not_called()
+
+        with (
+            patch("app.gui.pages.connections.QDate", wraps=QDate) as clock,
+            tempfile.TemporaryDirectory() as directory,
+        ):
+            clock.currentDate.return_value = QDate(2098, 11, 4)
+            use_today = next(control for control in self.page.sfra_inputs.findChildren(QPushButton)
+                             if control.text() == "Use today")
+            use_today.click()
+            for day in (4, 5):
+                clock.currentDate.return_value = QDate(2098, 11, day)
+                with patch.object(QFileDialog, "getSaveFileName", return_value=(str(Path(directory) / "sfra.xlsx"), "")):
+                    self.page._run("query_export")
+                params = self.executor.run_async.call_args.args[1].parameters
+                self.assertEqual(params["query_id"], "sfra_eligible_students")
+                self.assertEqual(params["term_code"], "209910, 209955")
+                self.assertEqual(params["hold_cutoff"], "2098-11-04")
+                self.assertFalse(self.page.sfra_inputs.isEnabled())
+                self.results.put(WorkflowResult(True, "Exported"))
+                self.page._poll()
+        self.assertEqual(self.executor.run_async.call_count, 2)
+
+    def test_sfra_calendar_saves_only_confirmed_date_and_restores_it(self):
+        self.page.queries.setCurrentIndex(self.page.queries.findData("sfra_eligible_students"))
+        self.assertEqual(self.page.sfra_cutoff_button.text(), "Choose date…")
+        options = QDialogButtonBox.StandardButton
+
+        def choose(dialog):
+            dialog.findChild(QCalendarWidget).setSelectedDate(QDate(2098, 11, 3))
+            dialog.findChild(QDialogButtonBox).button(options.Ok).click()
+            return dialog.result()
+
+        with patch.object(QDialog, "exec", new=choose):
+            self.page.sfra_cutoff_button.click()
+        self.assertEqual(self.page.sfra_cutoff_button.text(), "2098-11-03")
+        self.assertIn("sfra_hold_cutoff=2098-11-03", self.settings_path.read_text(encoding="utf-8"))
+        self.executor.run_async.assert_not_called()
+
+        self.page.close()
+        reopened = self.make_page()
+        reopened.queries.setCurrentIndex(reopened.queries.findData("sfra_eligible_students"))
+        self.assertEqual(reopened.sfra_cutoff_button.text(), "2098-11-03")
+
+        shown_dates = []
+
+        def cancel(dialog):
+            calendar = dialog.findChild(QCalendarWidget)
+            shown_dates.append(calendar.selectedDate())
+            calendar.setSelectedDate(QDate(2098, 11, 9))
+            dialog.findChild(QDialogButtonBox).button(options.Cancel).click()
+            return dialog.result()
+
+        with patch.object(QDialog, "exec", new=cancel):
+            reopened.sfra_cutoff_button.click()
+        self.assertEqual(shown_dates, [QDate(2098, 11, 3)])
+        self.assertEqual(reopened.sfra_cutoff_button.text(), "2098-11-03")
+        self.assertIn("sfra_hold_cutoff=2098-11-03", self.settings_path.read_text(encoding="utf-8"))
 
     def test_nonpayment_picker_accepts_spring_but_rejects_summer(self):
         self.page.queries.setCurrentIndex(self.page.queries.findData("prior_term_nonpayment"))
