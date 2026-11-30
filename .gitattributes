@@ -1,3 +1,6 @@
 # Keep repository text consistent across Windows and macOS. Git still detects
 # binary files automatically; generated file formats are controlled by exporters.
 * text=auto eol=lf
+
+# Include SQL source in GitHub language statistics despite its default data classification.
+*.sql linguist-detectable=true
