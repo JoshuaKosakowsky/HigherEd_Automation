@@ -40,6 +40,18 @@ def write_csv(path, headers, rows):
         writer.writerows(rows)
 
 
+def raw_principal_rollforward(sheet):
+    ref = f"'{sheet.title}'"
+    formula = f"{ref}!F7"
+    for labels in ({"Payment"}, {"Loan Disbursement", "Loan Reversal"}, {"1621 — Unclassified"}):
+        rows = [cell.row for cell in sheet["A"] if cell.value in labels]
+        if rows:
+            amounts = f"{ref}!F{rows[0]}:F{rows[-1]}"
+            directions = f"{ref}!G{rows[0]}:G{rows[-1]}"
+            formula += f'+SUMIFS({amounts},{directions},"Debit")-SUMIFS({amounts},{directions},"Credit")'
+    return formula
+
+
 class CsmfTests(unittest.TestCase):
     def setUp(self):
         temporary = tempfile.TemporaryDirectory()
@@ -144,12 +156,12 @@ class CsmfTests(unittest.TestCase):
         for project in ("694511", "694516"):
             with self.subTest(project=project):
                 sheet = book[f"{LOANS[project]} - {project}"]
-                self.assertEqual([sheet.cell(row, 3).value.date().isoformat() for row in (10, 11, 18, 19)],
+                self.assertEqual([sheet.cell(row, 3).value.date().isoformat() for row in (12, 13, 26, 27)],
                                  ["2026-08-05", "2026-07-05", "2026-08-07", "2026-07-02"])
-                self.assertEqual([sheet.cell(row, 8).value for row in (10, 11, 18, 19)], [-200, -100, 60, -50])
+                self.assertEqual([sheet.cell(row, 8).value for row in (12, 13, 26, 27)], [-200, -100, 60, -50])
                 self.assertEqual(sheet["A7"].value, "Beginning Balance of the FY")
-                self.assertEqual(sheet["H12"].value, "=SUM(H10:H11)")
-                self.assertEqual(sheet["H20"].value, "=SUM(H18:H19)")
+                self.assertEqual(sheet["H14"].value, "=SUM(H12:H13)")
+                self.assertEqual(sheet["H28"].value, "=SUM(H26:H27)")
         self.assertEqual([cell.value for cell in book["Journal Lines"]["D"]][1:], [row[3] for row in rows])
 
     def test_source_direction_and_original_values_are_preserved(self):
@@ -158,7 +170,7 @@ class CsmfTests(unittest.TestCase):
         self.run_workflow()
         sheet = self.workbook()["Parsons - 694511"]
         self.assertEqual([(sheet.cell(row, 6).value, sheet.cell(row, 7).value, sheet.cell(row, 8).value)
-                          for row in (10, 11, 12)], [(25, "Credit", 25), (-5, "Debit", 5), (0, "Debit", 0)])
+                          for row in (12, 13, 14)], [(25, "Credit", 25), (-5, "Debit", 5), (0, "Debit", 0)])
 
     def test_1621_source_classification_and_adjusted_signs(self):
         cases = [
@@ -256,19 +268,20 @@ class CsmfTests(unittest.TestCase):
             for project, loan in LOANS.items():
                 with self.subTest(workbook=path.name, project=project):
                     sheet = book[f"{loan} - {project}"]
-                    self.assertEqual([sheet.cell(row, 1).value for row in (10, 11, 14, 15, 18)],
+                    detail = (12, 13, 32, 33, 36)
+                    self.assertEqual([sheet.cell(row, 1).value for row in detail],
                                      ["Payment", "Payment", "Loan Reversal", "Loan Disbursement", "1621 — Unclassified"])
-                    self.assertEqual([sheet.cell(row, 3).value.month for row in (10, 11, 14, 15, 18)],
+                    self.assertEqual([sheet.cell(row, 3).value.month for row in detail],
                                      [8, 7, 8, 7, 9])
-                    self.assertEqual([sheet.cell(row, 6).value for row in (10, 11, 14, 15, 18)], [15, 40, 25, 100, 7])
-                    self.assertEqual([sheet.cell(row, 8).value for row in (10, 11, 14, 15, 18)], [15, -40, 25, -100, -7])
-                    self.assertEqual([sheet.cell(row, 7).value for row in (10, 11, 14, 15, 18)],
+                    self.assertEqual([sheet.cell(row, 6).value for row in detail], [15, 40, 25, 100, 7])
+                    self.assertEqual([sheet.cell(row, 8).value for row in detail], [15, -40, 25, -100, -7])
+                    self.assertEqual([sheet.cell(row, 7).value for row in detail],
                                      ["Credit", "Debit", "Credit", "Debit", "Debit"])
-                    self.assertEqual(sheet["H12"].value, "=SUM(H10:H11)")
-                    self.assertEqual(sheet["A16"].value, "Loan Activity Total")
-                    self.assertEqual(sheet["H16"].value, "=SUM(H14:H15)")
-                    self.assertEqual(sheet["H19"].value, "=SUM(H18:H18)")
-                    for blank_row in (13, 17, 20):
+                    self.assertEqual(sheet["H14"].value, "=SUM(H12:H13)")
+                    self.assertEqual(sheet["A34"].value, "Loan Activity Total")
+                    self.assertEqual(sheet["H34"].value, "=SUM(H32:H33)")
+                    self.assertEqual(sheet["H37"].value, "=SUM(H36:H36)")
+                    for blank_row in (16, 35, 38):
                         self.assertTrue(all(cell.value is None for cell in sheet[blank_row]))
             self.assertEqual([cell.value for cell in book["Journal Lines"]["G"]][1:],
                              [str(row[6]) if row[6] is not None else None for row in rows])
@@ -305,7 +318,7 @@ class CsmfTests(unittest.TestCase):
         self.assertIn("1 rows use unmapped", result.message)
         self.assertNotIn("unclassified sources", result.message)
 
-    def test_ar_only_upload_follows_2881_and_contributes_once_to_each_loan_total(self):
+    def test_ar_only_upload_stays_in_mines_financials_and_contributes_once_to_each_loan_total(self):
         rows = []
         for project in LOANS:
             rows.extend([
@@ -328,44 +341,42 @@ class CsmfTests(unittest.TestCase):
         for project, loan in LOANS.items():
             with self.subTest(project=project):
                 sheet = book[f"{loan} - {project}"]
-                self.assertEqual(sheet["A18"].value, "Payables (2881) Total")
-                self.assertEqual(sheet["H18"].value, 0)
-                self.assertEqual([sheet.cell(row, 1).value for row in (20, 21)], ["AR", "AR"])
-                self.assertEqual([sheet.cell(row, 2).value for row in (20, 21)], ["AR-002", "AR-001"])
-                self.assertEqual([sheet.cell(row, 3).value.month for row in (20, 21)], [9, 8])
+                self.assertEqual(sheet["A26"].value, "Mines Financials")
+                self.assertEqual(sheet["H36"].value, 0)
+                self.assertEqual([sheet.cell(row, 1).value for row in (27, 28)], ["AR", "AR"])
+                self.assertEqual([sheet.cell(row, 2).value for row in (27, 28)], ["AR-002", "AR-001"])
+                self.assertEqual([sheet.cell(row, 3).value.month for row in (27, 28)], [9, 8])
                 self.assertEqual([(sheet.cell(row, 6).value, sheet.cell(row, 7).value, sheet.cell(row, 8).value)
-                                  for row in (20, 21)], [(25, "Credit", 25), (100, "Debit", -100)])
-                self.assertEqual(sheet["A22"].value, "1382 Totals")
-                self.assertEqual(sheet["H22"].value, "=SUM(H20:H21)")
-                self.assertEqual(sheet["A24"].value, "Interest on loans Total")
-                self.assertEqual(sheet["A28"].value, "Loan Total")
-                self.assertEqual(sheet["H28"].value, "=SUM(H8,H10,H12,H14,H16,H18,H22,H24,H26)")
-                self.assertTrue(all(cell.value is None for row in (19, 23) for cell in sheet[row]))
+                                  for row in (27, 28)], [(25, "Credit", 25), (100, "Debit", -100)])
+                self.assertEqual(sheet["A29"].value, "1382 Totals")
+                self.assertEqual(sheet["H29"].value, "=SUM(H27:H28)")
+                self.assertEqual(sheet["A30"].value, "Record AR - 2881 Total")
+                self.assertEqual(sheet["A38"].value, "Loan Total")
+                self.assertEqual(sheet["H38"].value, "=SUM(H8,H12,H13,H16,H19,H24,H29,H30,H32,H34,H36)")
+                self.assertTrue(all(cell.value is None for row in (25, 31) for cell in sheet[row]))
         source = book["Journal Lines"]
         self.assertEqual([cell.value for cell in source["C"]][1:], [row[2] for row in rows])
         self.assertTrue(all(cell.value == "Included" for cell in list(source["I"])[1:]))
 
     def test_zero_two_and_five_rows_place_totals_and_next_section_correctly(self):
-        for count, total_row, next_row in ((0, 10, 12), (2, 12, 14), (5, 15, 17)):
+        for count in (0, 2, 5):
             with self.subTest(count=count):
                 self.write_journal([journal_row() for _ in range(count)] + [journal_row(account="2100")])
                 output = self.root / f"count-{count}.xlsx"
                 self.run_workflow(output=output)
                 sheet = self.workbook(output)["Parsons - 694511"]
+                total_row = 12 + count
                 self.assertEqual(sheet.cell(total_row, 1).value, "Payment Total")
-                self.assertEqual(sheet.cell(next_row, 1).value, "Loan Activity Total")
-                self.assertEqual(sheet.cell(next_row, 8).value, 0)
-                self.assertEqual(sheet.cell(next_row + 2, 1).value, "1621 — Unclassified Total")
-                self.assertEqual(sheet.cell(next_row + 2, 8).value, 0)
-                self.assertEqual(sheet.cell(next_row + 4, 1).value, "Payables — 2100")
+                self.assertEqual(sheet.cell(total_row + 1, 1).value, "Record AP - 2881 Total")
+                self.assertEqual(sheet.cell(total_row + 1, 8).value, 0)
+                self.assertEqual(sheet.cell(total_row + 3, 1).value, "Interest")
+                self.assertEqual(sheet.cell(total_row + 12, 1).value, "Payables — 2100")
                 self.assertEqual(sheet.cell(total_row, 8).value,
-                                 f"=SUM(H10:H{total_row - 1})" if count else 0)
+                                 f"=SUM(H12:H{total_row - 1})" if count else 0)
                 self.assertEqual(sheet["H8"].value, '=IF(COUNT(H7)=0,"",SUM(H7:H7))')
-                self.assertIsNone(sheet.cell(total_row + 1, 1).value)
+                self.assertIsNone(sheet.cell(total_row + 2, 1).value)
                 self.assertEqual(sheet.cell(sheet.max_row, 1).value, "Loan Total")
-                self.assertEqual(sheet.cell(sheet.max_row, 8).value,
-                                 f"=SUM(H8,H{total_row},H{next_row},H{next_row + 2},"
-                                 f"H{next_row + 5},H{next_row + 7},H{next_row + 9},H{next_row + 11},H{next_row + 13})")
+                self.assertEqual(sheet.max_row, 37 + count)
 
     def test_loan_total_includes_opening_and_all_sections_without_counting_details_twice(self):
         self.write_journal([
@@ -383,15 +394,15 @@ class CsmfTests(unittest.TestCase):
             with self.subTest(project=project):
                 sheet = book[f"{loan} - {project}"]
                 if project == "694511":
-                    total_row = 40
-                    formula = "=SUM(H8,H12,H16,H19,H23,H26,H29,H32,H35,H38)"
-                    self.assertEqual(sheet["A29"].value, "1382 Totals")
-                    self.assertEqual(sheet["A38"].value, "Other ledger activity — review Total")
+                    total_row = 50
+                    formula = "=SUM(H8,H14,H15,H19,H23,H30,H34,H35,H39,H42,H45,H48)"
+                    self.assertEqual(sheet["A34"].value, "1382 Totals")
+                    self.assertEqual(sheet["A48"].value, "Other ledger activity — review Total")
                 else:
-                    total_row = 26
-                    formula = "=SUM(H8,H10,H12,H14,H16,H18,H20,H22,H24)"
-                    self.assertEqual(sheet["A20"].value, "1382 Totals")
-                    self.assertEqual(sheet["H20"].value, 0)
+                    total_row = 36
+                    formula = "=SUM(H8,H12,H13,H16,H19,H24,H27,H28,H30,H32,H34)"
+                    self.assertEqual(sheet["A27"].value, "1382 Totals")
+                    self.assertEqual(sheet["H27"].value, 0)
                 self.assertEqual(sheet.max_row, total_row)
                 self.assertEqual(sheet.cell(total_row, 1).value, "Loan Total")
                 self.assertEqual(sheet.cell(total_row, 8).value, formula)
@@ -409,12 +420,12 @@ class CsmfTests(unittest.TestCase):
         bruce = book["Bruce - 694516"]
         self.assertIsNone(bruce["H7"].value)
         self.assertEqual(bruce["H8"].value, '=IF(COUNT(H7)=0,"",SUM(H7:H7))')
-        self.assertEqual(bruce["H11"].value, "=SUM(H10:H10)")
-        self.assertEqual(bruce["H27"].value, "=SUM(H8,H11,H13,H15,H17,H19,H21,H23,H25)")
+        self.assertEqual(bruce["H13"].value, "=SUM(H12:H12)")
+        self.assertEqual(bruce["H37"].value, "=SUM(H8,H13,H14,H17,H20,H25,H28,H29,H31,H33,H35)")
         for project in ("694511", "694512"):
             sheet = book[f"{LOANS[project]} - {project}"]
             self.assertEqual(sheet["H7"].value, 0 if project == "694511" else None)
-            self.assertEqual(sheet["H26"].value, "=SUM(H8,H10,H12,H14,H16,H18,H20,H22,H24)")
+            self.assertEqual(sheet["H36"].value, "=SUM(H8,H12,H13,H16,H19,H24,H27,H28,H30,H32,H34)")
 
     def test_prior_year_payment_requires_exact_account_source_and_opening_july_cutoff(self):
         source_name = "Supplier Invoice Payment"
@@ -472,25 +483,25 @@ class CsmfTests(unittest.TestCase):
             with self.subTest(project=project):
                 sheet = book[f"{loan} - {project}"]
                 if project not in {"694511", "694516"}:
-                    self.assertEqual(sheet.max_row, 26)
-                    self.assertEqual(sheet["A26"].value, "Loan Total")
+                    self.assertEqual(sheet.max_row, 36)
+                    self.assertEqual(sheet["A36"].value, "Loan Total")
                     continue
-                self.assertEqual(sheet["A19"].value, "Payables (2100/2402) Total")
-                self.assertEqual(sheet["H19"].value, "=SUM(H16:H18)")
-                self.assertEqual([sheet.cell(row, 8).value for row in (16, 17, 18)], [-40, -30, -20])
-                self.assertEqual(sheet["A29"].value, "Loan Total")
-                self.assertEqual(sheet["H29"].value, "=SUM(H8,H10,H12,H14,H19,H21,H23,H25,H27)")
-                self.assertTrue(all(cell.value is None for cell in sheet[30]))
-                self.assertEqual(sheet["A31"].value,
+                self.assertEqual(sheet["A27"].value, "Payables (2100/2402) Total")
+                self.assertEqual(sheet["H27"].value, "=SUM(H24:H26)")
+                self.assertEqual([sheet.cell(row, 8).value for row in (24, 25, 26)], [-40, -30, -20])
+                self.assertEqual(sheet["A39"].value, "Loan Total")
+                self.assertEqual(sheet["H39"].value, "=SUM(H8,H12,H13,H16,H19,H27,H30,H31,H33,H35,H37)")
+                self.assertTrue(all(cell.value is None for cell in sheet[40]))
+                self.assertEqual(sheet["A41"].value,
                                  "Footnote* — Payment of a prior fiscal year obligation recorded in the current fiscal year.")
-                self.assertIn("A31:H31", sheet.merged_cells)
-                self.assertTrue(sheet["A31"].font.italic)
-                self.assertEqual(sheet.max_row, 33)
-                self.assertEqual([sheet.cell(row, 1).value for row in (32, 33)], ["Payables — 2100*", "Payables — 2100*"])
-                self.assertEqual([sheet.cell(row, 2).value for row in (32, 33)], ["PY-002", "PY-001"])
-                self.assertEqual([sheet.cell(row, 3).value.day for row in (32, 33)], [31, 1])
+                self.assertIn("A41:H41", sheet.merged_cells)
+                self.assertTrue(sheet["A41"].font.italic)
+                self.assertEqual(sheet.max_row, 43)
+                self.assertEqual([sheet.cell(row, 1).value for row in (42, 43)], ["Payables — 2100*", "Payables — 2100*"])
+                self.assertEqual([sheet.cell(row, 2).value for row in (42, 43)], ["PY-002", "PY-001"])
+                self.assertEqual([sheet.cell(row, 3).value.day for row in (42, 43)], [31, 1])
                 self.assertEqual([(sheet.cell(row, 6).value, sheet.cell(row, 7).value, sheet.cell(row, 8).value)
-                                  for row in (32, 33)], [(-25, "Credit", -25), (100, "Debit", -100)])
+                                  for row in (42, 43)], [(-25, "Credit", -25), (100, "Debit", -100)])
                 journals = [cell.value for cell in sheet["B"] if cell.row >= 7 and cell.value]
                 self.assertEqual(sorted(journals), ["CURRENT-001", "CURRENT-002", "CURRENT-003", "PY-001", "PY-002"])
         source = book["Journal Lines"]
@@ -542,25 +553,25 @@ class CsmfTests(unittest.TestCase):
         for project, loan in LOANS.items():
             with self.subTest(project=project):
                 sheet = book[f"{loan} - {project}"]
-                self.assertEqual(sheet["H18"].value, "=SUM(H16:H17)")
-                self.assertEqual(sheet["A20"].value, "Payables (2881) Total")
-                self.assertEqual([sheet.cell(row, 1).value for row in (22, 23)], ["AR", "AR"])
-                self.assertEqual(sheet["A24"].value, "1382 Totals")
-                self.assertEqual(sheet["H24"].value, "=SUM(H22:H23)")
-                self.assertEqual([sheet.cell(row, 8).value for row in (22, 23)], [25, -100])
-                self.assertEqual(sheet["A30"].value, "Loan Total")
-                self.assertEqual(sheet["H30"].value, "=SUM(H8,H10,H12,H14,H18,H20,H24,H26,H28)")
-                self.assertEqual(sheet["A32"].value,
+                self.assertEqual(sheet["H26"].value, "=SUM(H24:H25)")
+                self.assertEqual(sheet["A38"].value, "Payables (2881) Total")
+                self.assertEqual([sheet.cell(row, 1).value for row in (29, 30)], ["AR", "AR"])
+                self.assertEqual(sheet["A31"].value, "1382 Totals")
+                self.assertEqual(sheet["H31"].value, "=SUM(H29:H30)")
+                self.assertEqual([sheet.cell(row, 8).value for row in (29, 30)], [25, -100])
+                self.assertEqual(sheet["A40"].value, "Loan Total")
+                self.assertEqual(sheet["H40"].value, "=SUM(H8,H12,H13,H16,H19,H26,H31,H32,H34,H36,H38)")
+                self.assertEqual(sheet["A42"].value,
                                  "Footnote* — Payment of a prior fiscal year obligation recorded in the current fiscal year.")
-                self.assertEqual(sheet["A33"].value, "Payables — 2100*")
-                self.assertEqual(sheet["A35"].value,
+                self.assertEqual(sheet["A43"].value, "Payables — 2100*")
+                self.assertEqual(sheet["A45"].value,
                                  "Footnote** — Prior fiscal year accounts receivable activity recorded in the current fiscal year.")
-                self.assertEqual([sheet.cell(row, 1).value for row in (36, 37)], ["AR**", "AR**"])
-                self.assertEqual([sheet.cell(row, 3).value.day for row in (36, 37)], [31, 1])
+                self.assertEqual([sheet.cell(row, 1).value for row in (46, 47)], ["AR**", "AR**"])
+                self.assertEqual([sheet.cell(row, 3).value.day for row in (46, 47)], [31, 1])
                 self.assertEqual([(sheet.cell(row, 6).value, sheet.cell(row, 7).value, sheet.cell(row, 8).value)
-                                  for row in (33, 36, 37)], [(30, "Credit", 30), (10, "Credit", 10), (80, "Debit", -80)])
-                self.assertEqual(sheet.max_row, 37)
-                for heading in (32, 35):
+                                  for row in (43, 46, 47)], [(30, "Credit", 30), (10, "Credit", 10), (80, "Debit", -80)])
+                self.assertEqual(sheet.max_row, 47)
+                for heading in (42, 45):
                     self.assertIn(f"A{heading}:H{heading}", sheet.merged_cells)
                     self.assertTrue(sheet.cell(heading, 1).font.italic)
                     self.assertTrue(all(cell.value is None for cell in sheet[heading - 1]))
@@ -585,14 +596,14 @@ class CsmfTests(unittest.TestCase):
         for project, loan in LOANS.items():
             with self.subTest(project=project):
                 sheet = book[f"{loan} - {project}"]
-                self.assertEqual(sheet["A20"].value, "1382 Totals")
-                self.assertEqual(sheet["H20"].value, 0)
-                self.assertEqual(sheet["A26"].value, "Loan Total")
-                self.assertEqual(sheet["H26"].value, "=SUM(H8,H10,H12,H14,H16,H18,H20,H22,H24)")
-                self.assertEqual(sheet["A28"].value,
+                self.assertEqual(sheet["A27"].value, "1382 Totals")
+                self.assertEqual(sheet["H27"].value, 0)
+                self.assertEqual(sheet["A36"].value, "Loan Total")
+                self.assertEqual(sheet["H36"].value, "=SUM(H8,H12,H13,H16,H19,H24,H27,H28,H30,H32,H34)")
+                self.assertEqual(sheet["A38"].value,
                                  "Footnote** — Prior fiscal year accounts receivable activity recorded in the current fiscal year.")
-                self.assertEqual(sheet.max_row, 31)
-                self.assertEqual([sheet.cell(row, 8).value for row in (29, 30, 31)], [0, -50, -25])
+                self.assertEqual(sheet.max_row, 41)
+                self.assertEqual([sheet.cell(row, 8).value for row in (39, 40, 41)], [0, -50, -25])
 
     def test_all_footnoted_activity_keeps_payables_zero_and_loan_total_at_opening_balance(self):
         rows = []
@@ -611,12 +622,12 @@ class CsmfTests(unittest.TestCase):
         for project, loan in LOANS.items():
             with self.subTest(project=project):
                 sheet = book[f"{loan} - {project}"]
-                self.assertEqual(sheet["A16"].value, "Payables (2100/2402) Total")
-                self.assertEqual(sheet["H16"].value, 0)
-                self.assertEqual(sheet["A26"].value, "Loan Total")
-                self.assertEqual(sheet["H26"].value, "=SUM(H8,H10,H12,H14,H16,H18,H20,H22,H24)")
-                self.assertEqual(sheet.max_row, 31)
-                self.assertEqual([sheet.cell(row, 8).value for row in (29, 30, 31)], [0, -50, -25])
+                self.assertEqual(sheet["A24"].value, "Payables (2100/2402) Total")
+                self.assertEqual(sheet["H24"].value, 0)
+                self.assertEqual(sheet["A36"].value, "Loan Total")
+                self.assertEqual(sheet["H36"].value, "=SUM(H8,H12,H13,H16,H19,H24,H27,H28,H30,H32,H34)")
+                self.assertEqual(sheet.max_row, 41)
+                self.assertEqual([sheet.cell(row, 8).value for row in (39, 40, 41)], [0, -50, -25])
 
     def test_tab_order_and_unwrapped_journal_source_text(self):
         memo = '=HYPERLINK("https://invalid.example")\nSecond line of source text'
@@ -629,7 +640,7 @@ class CsmfTests(unittest.TestCase):
             "Bruce - 694516", "Lewis - 694518", "Pearson - 694521", "Journal Lines", "Opening Balances",
         ])
         self.assertEqual(book.active.title, "CSMF Payable - JR1XXXXXXXXX")
-        self.assertEqual(book["Parsons - 694511"]["E10"].data_type, "s")
+        self.assertEqual(book["Parsons - 694511"]["E12"].data_type, "s")
         journal = book["Journal Lines"]
         self.assertEqual([cell.value for cell in journal[1]], JOURNAL_HEADERS + ["Import Status"])
         self.assertEqual(journal["F2"].data_type, "s")
@@ -637,7 +648,7 @@ class CsmfTests(unittest.TestCase):
         self.assertFalse(any(cell.alignment.wrap_text for row in journal for cell in row))
         self.assertIsNone(journal.row_dimensions[2].height)
         self.assertEqual(journal.freeze_panes, "A2")
-        self.assertIn("0.00", book["Parsons - 694511"]["F10"].number_format)
+        self.assertIn("0.00", book["Parsons - 694511"]["F12"].number_format)
         self.assertEqual(book["Combined - 694512"]["H7"].value, -1001)
 
     def test_current_fy_recon_links_dynamic_subtotals_for_all_uploaded_periods(self):
@@ -695,10 +706,8 @@ class CsmfTests(unittest.TestCase):
                                       (7, "Payment Total"), (10, "Interest on loans Total"),
                                       (11, "Late fees on loans Total")):
                     self.assertEqual(summary.cell(row, column).value, f"='{loan.title}'!{total_cells[label]}")
-                last_1621 = 17 + list(LOANS).index(project)
                 opening = f"'{loan.title}'!F7"
-                raw_balance = (f'{opening}+SUMIFS(\'{loan.title}\'!F10:F{last_1621},\'{loan.title}\'!G10:G{last_1621},"Debit")'
-                               f'-SUMIFS(\'{loan.title}\'!F10:F{last_1621},\'{loan.title}\'!G10:G{last_1621},"Credit")')
+                raw_balance = raw_principal_rollforward(loan)
                 self.assertEqual(summary.cell(row, 4).value,
                                  f'=IF({opening}="",0,{raw_balance})')
                 self.assertEqual(summary.cell(row, 8).value, f"=SUM(E{row}:G{row})")
@@ -769,18 +778,34 @@ class CsmfTests(unittest.TestCase):
         book = self.workbook()
         board_loan = book[f"{LOANS[board]} - {board}"]
         board_values = {label: amount for label, *_, amount in board_loan.iter_rows(min_row=10, values_only=True)
-                        if label in {"AP due — 2402", "AP paid — 2881", "AP paid — 5909R", "AP paid — 8309R", "AR"}}
-        self.assertEqual(board_values, {"AP due — 2402": 335, "AP paid — 2881": -300,
+                        if label in {"AP due — 2402", "Record AP - 2881", "AP paid — 5909R", "AP paid — 8309R", "AR"}}
+        self.assertEqual(board_values, {"AP due — 2402": 335, "Record AP - 2881": -300,
                                         "AP paid — 5909R": -30, "AP paid — 8309R": -5, "AR": 25})
+        positions = {cell.value: cell.row for cell in board_loan["A"]}
+        structure = ("Principal Total", "Principal", "Payment Total", "Record AP - 2881",
+                     "Record AP - 2881 Total", "Interest", "Interest on loans Total", "Late Fees",
+                     "Late fees on loans Total", "Collections Subtotal", "Mines & Foundation Payments",
+                     "Foundation Financials", "Payables (2100/2402) Total", "Mines Financials",
+                     "1382 Totals", "Payables (2881) Total", "Loan Total")
+        order = [positions[label] for label in structure]
+        self.assertEqual(order, sorted(order))
+        refs = ",".join(f"H{positions[label]}" for label in (
+            "Payment Total", "Record AP - 2881 Total", "Interest on loans Total", "Late fees on loans Total",
+        ))
+        collections = board_loan.cell(positions["Collections Subtotal"], 8)
+        self.assertEqual(collections.value, f"=ROUND(SUM({refs}),2)")
+        self.assertTrue(collections.number_format.endswith("$0.00"))
+        self.assertNotIn(collections.coordinate,
+                         board_loan.cell(positions["Loan Total"], 8).value.removeprefix("=SUM(").removesuffix(")").split(","))
         self.assertEqual(board_loan.max_column, 8)
         welch_loan = book[f"{LOANS[welch]} - {welch}"]
         welch_labels = [cell.value for cell in welch_loan["A"]]
         self.assertIn("Review AP — 2402", welch_labels)
         self.assertIn("Review AP — 2881", welch_labels)
-        self.assertNotIn("AP paid — 2881", welch_labels)
+        self.assertNotIn("Record AP - 2881", welch_labels)
         summary = book["Current FY Recon"]
         self.assertIn('"AP paid — 8309R"', summary["O9"].value)
-        self.assertIn('"AP paid — 2881"', summary["N9"].value)
+        self.assertIn('"Record AP - 2881"', summary["N9"].value)
         self.assertIn('"Review AP — 2402"', summary["O10"].value)
         self.assertIn('"Review AP — 2881"', summary["N10"].value)
         self.assertNotIn("EDATE", summary["O9"].value)
@@ -956,7 +981,12 @@ class CsmfTests(unittest.TestCase):
                     loan = book[f"{LOANS[welch]} - {welch}"]
                     booking_lines = [label for label, journal, *_ in loan.iter_rows(min_row=10, values_only=True)
                                      if journal == "AR-BOOKING"]
-                    self.assertEqual(booking_lines, ["AR reclass — 2881", "AR"])
+                    self.assertEqual(booking_lines, ["AR", "Record AR - 2881"])
+                    ar_total, = [cell.row for cell in loan["A"] if cell.value == "1382 Totals"]
+                    ar_details = [cell.row for cell in loan["A"] if cell.value == "AR"]
+                    self.assertEqual(loan[f"H{ar_total}"].value, f"=SUM(H{ar_details[0]}:H{ar_details[-1]})")
+                    self.assertEqual(loan[f"A{ar_total + 1}"].value, "Record AR - 2881")
+                    self.assertEqual(loan[f"H{ar_total + 1}"].value, 100)
                     other = book[f"{LOANS[combined]} - {combined}"]
                     self.assertIn("Payables (2881)", [cell.value for cell in other["A"]])
 
@@ -1090,11 +1120,9 @@ class CsmfTests(unittest.TestCase):
         for row in range(7, 14):
             project = summary.cell(row, 3).value
             loan = book[f"{LOANS[project]} - {project}"]
-            self.assertEqual(loan["A23"].value, "1621 — Unclassified Total")
+            opening = f"'{loan.title}'!F7"
             self.assertEqual(summary.cell(row, 4).value,
-                             f'=IF(\'{loan.title}\'!F7="",0,\'{loan.title}\'!F7'
-                             f'+SUMIFS(\'{loan.title}\'!F10:F22,\'{loan.title}\'!G10:G22,"Debit")'
-                             f'-SUMIFS(\'{loan.title}\'!F10:F22,\'{loan.title}\'!G10:G22,"Credit"))')
+                             f'=IF({opening}="",0,{raw_principal_rollforward(loan)})')
             self.assertEqual(loan["F7"].value, 1000 + list(LOANS).index(project))
 
     def test_current_fy_recon_retains_unisa_identifiers_in_both_sections(self):
@@ -1123,10 +1151,9 @@ class CsmfTests(unittest.TestCase):
             project = summary.cell(row, 3).value
             loan = book[f"{LOANS[project]} - {project}"]
             self.assertEqual(loan["H7"].value, 0 if project == "694511" else None)
+            opening = f"'{loan.title}'!F7"
             self.assertEqual(summary.cell(row, 4).value,
-                             f'=IF(\'{loan.title}\'!F7="",0,\'{loan.title}\'!F7'
-                             f'+SUMIFS(\'{loan.title}\'!F10:F13,\'{loan.title}\'!G10:G13,"Debit")'
-                             f'-SUMIFS(\'{loan.title}\'!F10:F13,\'{loan.title}\'!G10:G13,"Credit"))')
+                             f'=IF({opening}="",0,{raw_principal_rollforward(loan)})')
             for column in (5, 6, 7, 10, 11):
                 formula = summary.cell(row, column).value
                 target = formula.rsplit("!", 1)[1]
@@ -1169,17 +1196,15 @@ class CsmfTests(unittest.TestCase):
                 with self.subTest(workbook=path.name, project=project):
                     sheet = book[f"{loan} - {project}"]
                     self.assertEqual(sheet["F7"].value, amount)
-                    last_1621 = 14 if project == "694511" else 13
+                    opening = f"'{sheet.title}'!F7"
                     self.assertEqual(summary.cell(summary_rows[project], 4).value,
-                                     f'=IF(\'{sheet.title}\'!F7="",0,\'{sheet.title}\'!F7'
-                                     f'+SUMIFS(\'{sheet.title}\'!F10:F{last_1621},\'{sheet.title}\'!G10:G{last_1621},"Debit")'
-                                     f'-SUMIFS(\'{sheet.title}\'!F10:F{last_1621},\'{sheet.title}\'!G10:G{last_1621},"Credit"))')
+                                     f'=IF({opening}="",0,{raw_principal_rollforward(sheet)})')
                     self.assertEqual(sheet["G7"].value, "Debit" if amount is not None else None)
                     self.assertEqual(sheet["H7"].value, adjusted)
                     self.assertEqual(sheet["H8"].value, '=IF(COUNT(H7)=0,"",SUM(H7:H7))')
                     self.assertEqual(book["Opening Balances"].cell(row_number, 4).value, amount)
                     self.assertEqual(dict(saved.values)[project], Decimal(str(amount)) if amount is not None else None)
-            self.assertEqual(book["Parsons - 694511"]["H10"].value, -100)
+            self.assertEqual(book["Parsons - 694511"]["H12"].value, -100)
 
     def test_first_use_requires_trial_and_preview_does_not_write(self):
         with self.assertRaisesRegex(ValueError, "Upload Trial Balance"):
@@ -1305,7 +1330,7 @@ class CsmfTests(unittest.TestCase):
         for cell in ("F7", "G7", "H7"):
             self.assertIsNone(sheet[cell].value)
         self.assertEqual(sheet["H8"].value, '=IF(COUNT(H7)=0,"",SUM(H7:H7))')
-        self.assertEqual((sheet["F10"].value, sheet["G10"].value, sheet["H10"].value), (75, "Credit", 75))
+        self.assertEqual((sheet["F12"].value, sheet["G12"].value, sheet["H12"].value), (75, "Credit", 75))
         self.assertIsNone(book["Opening Balances"]["D6"].value)
         self.assertIsNone(book["Opening Balances"]["E6"].value)
         payload = json.loads(BalanceStore(2027).path.read_text())

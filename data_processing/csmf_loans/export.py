@@ -35,6 +35,8 @@ AP_DUE_LABEL = "AP due — 2402"
 AP_PAID_PREFIX = "AP paid — "
 AP_REVIEW_PREFIX = "Review AP — "
 AP_PAID_ACCOUNTS = ("2881", "5909R", "8309R")
+RECORD_AP_LABEL = "Record AP - 2881"
+RECORD_AR_LABEL = "Record AR - 2881"
 PAYABLE_COLLECTION_ACCOUNTS = {"1621": "2881", "5909R": "5909R", "8309R": "8309R"}
 PAYABLE_REVENUE_CATEGORIES = {"5909R": "4580", "8309R": "4511"}
 PAYABLE_SHEET_NAME = "CSMF Payable - JR1XXXXXXXXX"
@@ -43,6 +45,16 @@ JOURNAL_HEADERS = ("Ledger Acct", "Debit", "Credit", "Memo", "Ext Ref ID", "SC",
                    "Grant", "Proj", "Oper", "CC", "Bank Acct", "Additional Worktags")
 JOURNAL_AMOUNT_FORMAT = BUILTIN_FORMATS[43]  # Accounting format from the journal templates.
 PRINCIPAL_SECTIONS = ("payment", "loan_activity", "1621")
+COLLECTION_SECTIONS = ("payment", "record_ap", "5909R", "8309R")
+LOAN_DETAIL_SECTIONS = (*COLLECTION_SECTIONS, "payables", "1382", "record_ar",
+                        "loan_activity", "1621", "2881")
+SECTION_HEADINGS = {
+    "payment": ("Principal Total", "Principal"),
+    "5909R": ("Interest",),
+    "8309R": ("Late Fees",),
+    "payables": ("Mines & Foundation Payments", "Foundation Financials"),
+    "1382": ("Mines Financials",),
+}
 # Keep the reference summary's order without changing the existing loan tabs.
 RECON_LOAN_ORDER = ("694511", "694512", "694513", "694514", "694518", "694521", "694516")
 # Reference identifiers remain useful even though Unisa reports are not inputs.
@@ -141,9 +153,10 @@ def _foundation_payable_formulas(loan_sheet: str, totals: dict[str, int]) -> tup
 
     # The signed interest subtotal already includes its transfer debit. The
     # principal transfer is in 2881, so subtract it from collections separately.
-    due = [sum_labeled(AP_DUE_LABEL), sum_labeled(AP_PAID_PREFIX + "2881")]
+    due = [sum_labeled(AP_DUE_LABEL), sum_labeled(RECORD_AP_LABEL)]
     due.extend(f"{loan_sheet}!H{totals[section]}" for section in ("payment", "5909R"))
-    paid = ",".join(sum_labeled(AP_PAID_PREFIX + account) for account in AP_PAID_ACCOUNTS)
+    paid = ",".join(sum_labeled(label) for label in
+                    (RECORD_AP_LABEL, AP_PAID_PREFIX + "5909R", AP_PAID_PREFIX + "8309R"))
     review = "+".join(f'COUNTIFS({labels},"{AP_REVIEW_PREFIX}{account}")'
                       for account in ("2402", *AP_PAID_ACCOUNTS))
     return (
@@ -152,18 +165,22 @@ def _foundation_payable_formulas(loan_sheet: str, totals: dict[str, int]) -> tup
     )
 
 
-def _raw_principal_balance(loan_sheet: str, last_1621: int) -> str:
-    # Only the three 1621 sections are in range. Their subtotal rows have no
-    # Debit/Credit marker, so the raw rollforward counts detail only.
-    amounts = f"{loan_sheet}!F10:F{last_1621}"
-    directions = f"{loan_sheet}!G10:G{last_1621}"
-    return (f'{loan_sheet}!F7+SUMIFS({amounts},{directions},"Debit")'
-            f'-SUMIFS({amounts},{directions},"Credit")')
+def _raw_principal_balance(loan_sheet: str, detail_rows: dict[str, tuple[int, int]]) -> str:
+    # The 1621 sections are separated by other ledgers on the loan tab.
+    terms = [f"{loan_sheet}!F7"]
+    for section in PRINCIPAL_SECTIONS:
+        first, last = detail_rows[section]
+        if last < first:
+            continue
+        amounts = f"{loan_sheet}!F{first}:F{last}"
+        directions = f"{loan_sheet}!G{first}:G{last}"
+        terms.append(f'+SUMIFS({amounts},{directions},"Debit")-SUMIFS({amounts},{directions},"Credit")')
+    return "".join(terms)
 
 
 def _current_recon_sheet(
     sheet: Worksheet, activity: LoanActivity, subtotal_rows: dict[str, dict[str, int]],
-    receivable_rows: dict[str, tuple[int, int]],
+    detail_rows: dict[str, dict[str, tuple[int, int]]],
 ) -> None:
     """Summarize all uploaded activity for the fiscal year."""
     month = max(row.day for row in activity.rows).replace(day=1)
@@ -208,8 +225,7 @@ def _current_recon_sheet(
         sheet.cell(row, 3, project)
         # FY opening uses raw amounts, independent of edits to Adjusted Amount.
         opening = f"{loan_sheet}!F7"
-        last_1621 = totals["1621"] - 1
-        beginning = _raw_principal_balance(loan_sheet, last_1621)
+        beginning = _raw_principal_balance(loan_sheet, detail_rows[project])
         sheet.cell(row, 4, f'=IF({opening}="",0,{beginning})')
         for column, section in ((5, "1621"), (6, "loan_activity"), (7, "payment"),
                                 (10, "5909R"), (11, "8309R")):
@@ -220,7 +236,7 @@ def _current_recon_sheet(
         due, paid = _foundation_payable_formulas(loan_sheet, totals)
         sheet.cell(row, 14, due)
         sheet.cell(row, 15, paid)
-        first_ar, last_ar = receivable_rows[project]
+        first_ar, last_ar = detail_rows[project]["1382"]
         for column, direction in ((17, "Debit"), (18, "Credit")):
             if last_ar < first_ar:
                 sheet.cell(row, column, 0)
@@ -463,7 +479,7 @@ def build_workbook(
     book.properties.description = f"Mines Bursar Automation {app_version}; source-value review, not a completed reconciliation."
     opening = dict(balances.values)
     subtotal_rows = {}
-    receivable_rows = {}
+    detail_rows = {}
     payable_drafts = {}
     receivable_drafts = {}
     for project, loan in LOANS.items():
@@ -491,31 +507,45 @@ def build_workbook(
         receivable_transfers, receivable_drafts[project] = _foundation_receivable_activity(project_rows)
         payable_labels = _foundation_payable_labels(project_rows)
         payable_drafts[project] = _payable_draft_amounts(project_rows, payable_labels)
-        sections = dict(SECTIONS)
-        if any(row.section == "other" for row in project_rows):
-            sections["other"] = "Other ledger activity — review"
-        for section, title in sections.items():
+        displayed_rows = defaultdict(list)
+        for row in project_rows:
+            label = payable_labels.get(row.source_row, row.label)
+            section = row.section
+            if label == AP_PAID_PREFIX + "2881":
+                section, label = "record_ap", RECORD_AP_LABEL
+            elif row.source_row in receivable_transfers:
+                section, label = "record_ar", RECORD_AR_LABEL
+            displayed_rows[section].append((row, label))
+        sections = LOAN_DETAIL_SECTIONS + (("other",) if displayed_rows["other"] else ())
+        section_titles = SECTIONS | {
+            "record_ap": RECORD_AP_LABEL, "record_ar": RECORD_AR_LABEL,
+            "other": "Other ledger activity — review",
+        }
+        detail_rows[project] = {}
+        headings = []
+        for section in sections:
+            headings.extend(_append(sheet, [label]) for label in SECTION_HEADINGS.get(section, ()))
             first = sheet.max_row + 1
-            for row in project_rows:
-                if row.section != section:
-                    continue
+            for row, label in displayed_rows[section]:
                 if cancellation:
                     cancellation.check()
-                label = "AR reclass — 2881" if row.source_row in receivable_transfers else row.label
-                label = payable_labels.get(row.source_row, label)
                 _append(sheet, [label, row.journal, row.day, row.source, row.description,
                                 row.amount, row.direction, row.adjusted_amount])
             last = sheet.max_row
-            if section == "1382":
-                receivable_rows[project] = (first, last)
-            total_label = "1382 Totals" if section == "1382" else f"{title} Total"
+            detail_rows[project][section] = (first, last)
+            total_label = "1382 Totals" if section == "1382" else f"{section_titles[section]} Total"
             total_row = _append(sheet, [total_label, None, None, None, None, None, None,
                                         0 if last < first else None])
             if last >= first:
                 sheet.cell(total_row, 8, f"=SUM(H{first}:H{last})")
             totals.append(total_row)
             subtotal_rows[project][section] = total_row
-            _append(sheet, [])
+            if section == "8309R":
+                collections = ",".join(f"H{subtotal_rows[project][key]}" for key in COLLECTION_SECTIONS)
+                collections_total = _append(sheet, ["Collections Subtotal"])
+                sheet.cell(collections_total, 8, f"=ROUND(SUM({collections}),2)")
+            if section not in {"payment", "1382"}:
+                _append(sheet, [])
         loan_total = _append(sheet, ["Loan Total"])
         # Reference subtotals only so detail rows are not counted a second time.
         sheet.cell(loan_total, 8, f"=SUM({','.join(f'H{number}' for number in totals)})")
@@ -548,11 +578,15 @@ def build_workbook(
                 cell.alignment = Alignment(vertical="top", wrap_text=True)
             description = str(row[4].value or "")
             sheet.row_dimensions[row[0].row].height = max(22, 16 * ceil(max(len(description), 1) / 55))
-        for number in totals:
+        for number in (*totals, collections_total):
             for cell in sheet[number]:
                 cell.fill = SUBTOTAL_FILL
                 cell.font = Font(name="Aptos", size=12, bold=True)
             sheet.row_dimensions[number].height = 34
+        sheet.cell(collections_total, 8).number_format = VARIANCE_FORMAT
+        for heading in headings:
+            sheet.merge_cells(start_row=heading, start_column=1, end_row=heading, end_column=8)
+            style_header_row(sheet, row_number=heading)
         for footnote_heading in footnote_headings:
             sheet.merge_cells(start_row=footnote_heading, start_column=1, end_row=footnote_heading, end_column=8)
             sheet.cell(footnote_heading, 1).font = Font(name="Aptos", size=12, italic=True, color="595959")
@@ -570,7 +604,7 @@ def build_workbook(
         sheet.page_setup.fitToHeight = 0
     if cancellation:
         cancellation.check()
-    _current_recon_sheet(current, activity, subtotal_rows, receivable_rows)
+    _current_recon_sheet(current, activity, subtotal_rows, detail_rows)
     memo_month = (date.today().replace(day=1) - timedelta(days=1)).strftime("%b")
     _payable_draft_sheet(payable, payable_drafts, memo_month)
     _receivable_draft_sheet(receivable, receivable_drafts, memo_month)

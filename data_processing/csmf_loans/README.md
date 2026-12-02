@@ -138,30 +138,34 @@ loan worksheets follow in this order:
 | 694518 | Lewis - 694518 |
 | 694521 | Pearson - 694521 |
 
-Rows 1–6 contain the specified report/column headers. Row 7 is the FY opening
-balance, row 8 its subtotal, row 9 blank, and activity begins at row 10. Sections
-are **Payment**, **Loan Activity**, **1621 — Unclassified**,
-**Payables (2100/2402)**, **Payables (2881)**, **AR (1382)**,
-**Interest on loans (5909R)** and **Late fees on loans (8309R)**. Each row has an
-Accounting Date; sections sort **newest to oldest** by that date. Same-date rows
-retain ascending journal number and original source-row order as tie-breakers.
-2100 and 2402 remain distinguishable in Activity labels. Qualifying prior-year
-2100 payments appear in the footnote block described below. A 2881 credit that
-balances a 1382 booking in the same loan's EIB journal is labeled **AR reclass
-— 2881** in its existing section. Following owner clarification in 0.30.9,
-ledger **1382** is included
-as **AR** immediately after Payables (2881), replacing its earlier exclusion.
-Its debit/credit sign rule and newest-first ordering match the other sections.
-The subtotal is labeled **1382 Totals** as of 0.30.10. It sums non-footnoted AR
-Adjusted Amount cells and contributes once to Loan Total; an empty AR section
-shows a zero subtotal. Qualifying July activity is moved to the AR footnote
-below. Only 1021/1036 stay excluded from loan activity while remaining in source
-data.
+Rows 1–6 contain the report and column headers. Row 7 is the FY opening
+balance, row 8 its subtotal, and row 9 is blank. The detail follows the
+[loan-tab grouping in issue #44](https://github.com/JoshuaKosakowsky/HigherEd_Automation/issues/44#issuecomment-7295803209).
+
+- **Principal Total** groups **Principal**, **Interest**, and **Late Fees**,
+  in that order. Principal includes 1621 **Payment** lines with their own
+  **Payment Total**, followed by matched **Record AP - 2881** debits.
+  **Collections Subtotal** adds Payment Total, the Record AP subtotal,
+  Interest on loans Total (5909R), and Late fees on loans Total (8309R).
+  For example, 300 in principal, 30 in interest, and 5 in late fees sum to
+  335 until matching debits of 300, 30, and 5 bring the subtotal to 0.00.
+- **Mines & Foundation Payments** starts with **Foundation Financials**
+  (2100 and 2402) and then **Mines Financials** (1382). Matched **Record AR -
+  2881** booking credits and their own subtotal follow **1382 Totals**
+  immediately. The 1382 subtotal and the AR summary use only the 1382 lines.
+- SIS **Loan Activity**, **1621 — Unclassified**, remaining **2881** activity,
+  and **Other ledger activity — review** are at the bottom before **Loan Total**
+  and the prior-year footnotes.
+
+Transactions sort **newest to oldest** by Accounting Date within their
+sections. Same-date rows retain ascending journal number and original
+source-row order as tie-breakers. Activity labels distinguish 2100 and 2402.
+The original Memo remains available for review, including any `+` cue.
 When no opening value is supplied, its Amount, Debit/Credit and Adjusted Amount
 cells remain blank. The opening subtotal formula stays blank until Adjusted
 Amount contains a number; it does not turn an unknown balance into zero.
 
-Each section ends with its own Adjusted Amount subtotal and one blank row.
+Each detail section ends with its own Adjusted Amount subtotal.
 An empty section has a zero subtotal without a placeholder transaction. Each
 configured loan gets a tab even when it has no journal activity. Unknown
 accounts for a configured loan appear in **Other ledger activity — review**
@@ -171,6 +175,7 @@ their import status. A file with no usable configured-loan activity is rejected.
 **Loan Total** appears after the last section on every loan worksheet. Its
 Adjusted Amount formula adds Beginning Balance Total and each activity section
 subtotal exactly once, including unclassified and Other activity when present.
+The Collections Subtotal is a review figure above the Loan Total.
 It updates when Adjusted Amount detail cells are edited. Empty sections
 contribute zero; a blank opening subtotal is ignored, leaving the total of
 available activity without filling in the missing opening balance.
@@ -240,12 +245,10 @@ date and does not filter the FY view's beginning-balance formula or other FY
 summaries.
 
 FY column D keeps the calculation in its existing cell. Its visible Excel formula
-starts with the loan tab's **F7** raw FY opening, adds a `SUMIFS` of raw Amount
-for Debit, then subtracts a `SUMIFS` for Credit. Both sums cover only the first
-three activity sections: Payment, Loan Activity and 1621 — Unclassified. This
-includes every Source; subtotal/blank rows have no Debit/Credit marker and
-cannot be counted twice. All other ledger accounts and prior-year footnotes
-are outside that range. The limits follow each loan's actual section sizes.
+starts with the loan tab's **F7** raw FY opening, adds raw debit Amounts, and
+subtracts raw credit Amounts using `SUMIFS` for each 1621 detail range:
+Payment, Loan Activity, and 1621 — Unclassified. The ranges follow each loan's
+actual section sizes and keep AP offsets and other ledgers out of principal.
 
 The raw source values retain their signs, including negative credits/debits.
 This is not an absolute-value conversion and does not use manually edited
@@ -320,8 +323,8 @@ Prior-year items remain footnote only.
 The Welch loan example in the Workday review showed that a 2881 credit can be
 the offset for booking AR on disbursements already made in Banner. On each
 loan tab, 2881 EIB credits that balance 1382 EIB debits in the same journal and
-Accounting Date are labeled **AR reclass — 2881**. Their 2881 subtotal stays
-intact. Only the 1382 side contributes to the AR summary. The SIS disbursements
+Accounting Date are labeled **Record AR - 2881**. Only the 1382 side
+contributes to the AR summary. The SIS disbursements
 remain in Loan Activity and the eventual 1382 cash receipt is shown in R.
 
 In 0.30.23 the owner confirmed that a **2402 credit** in a Foundation payable
@@ -334,7 +337,8 @@ of case. The loan name spelling, punctuation and month range can vary. The
 2402 credit and its matched debits must balance. Flag unmatched candidates
 with **Review AP** on the loan tab and show **Review** for that loan in N/O
 and for the corresponding overall totals. The loan detail labels identify
-matched entries as **AP due** or **AP paid** and retain their account codes.
+matched 2402 credits as **AP due**, 2881 debits as **Record AP - 2881**,
+and interest and late-fee debits as **AP paid**.
 
 **Total Due to Foundation (N)** adds the matched 2402 credits and the
 untransferred principal and interest. Signed Payment and Interest activity
@@ -355,7 +359,7 @@ whose memo also mentions CSMF and payment still belongs only in AR.
 
 Synthetic acceptance: two SIS disbursements totaling 100 leave Q and R at
 zero until a 100 debit is booked to 1382. The matching 2881 credit is labeled
-AR reclass and excluded from the summary. A CashNet credit of 35 leaves
+**Record AR - 2881**. A CashNet credit of 35 leaves
 Q at 100 and puts -35 in R, giving Net AR of 65. After a further receipt of 65,
 R is -100 and Net AR is zero. Opening-July 1382 and 2100 footnotes are excluded.
 See the open
@@ -440,7 +444,7 @@ does not apply a second adjustment or change saved balances.
 In 0.30.10, the owner extended the same inclusive July 31 cutoff to **1382**
 and explicitly confirmed that it applies to **every Source**, including blank
 Source values. For FY2027, July 1–31, 2026 activity moves below Loan Total;
-August 1, 2026 onward stays in the regular AR section below Payables (2881).
+August 1, 2026 onward stays in the regular AR section under Mines Financials.
 The selected FY validation remains in effect, so prior/next-FY dates are still
 rejected. This does not broaden the Source restriction for 2100.
 
@@ -522,7 +526,7 @@ JSON stops the run; restore its `.backup.json` or have the owner repair the cach
   Adjusted Amount -100. Interest, late fees and Other ledger debits follow the
   same sign rule. Credit values remain unchanged in every section.
 - A 1382 debit of 100 and credit of 25 dated August 1 or later appear as two AR
-  rows directly below Payables (2881), with Adjusted Amounts -100 and 25.
+  rows under Mines Financials, with Adjusted Amounts -100 and 25.
   1382 Totals is -75 and adds -75 to Loan Total. Source values remain 100 and 25
   in the original order on Journal Lines, with Import Status Included.
 - For FY2027, a 1382 debit of 100 dated July 31, 2026 moves to the AR footnote
@@ -530,9 +534,9 @@ JSON stops the run; restore its `.backup.json` or have the owner repair the cach
   dated August 1, 2026 stays in AR, giving 1382 Totals 25. With Beginning Balance
   Total -1,000 and no other activity, Loan Total is -975. Footnote edits do not
   affect either total.
-- Two Payment lines occupy rows 10–11, subtotal 12, blank 13, next section 14.
-  Five lines occupy 10–14, subtotal 15, blank 16, next section 17. With none,
-  subtotal 10, blank 11, next section 12.
+- Two Payment lines occupy rows 12–13, with Payment Total on row 14 and
+  Record AP activity immediately below it. Five Payment lines move Payment
+  Total to row 17. An empty Payment section puts its zero subtotal on row 12.
 - July/August transactions retain individual dates under the same activity
   sections, with August activity above July activity. Identical lines are kept;
   source worksheets retain their uploaded order. SIS and Journal transactions
