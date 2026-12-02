@@ -45,15 +45,20 @@ JOURNAL_HEADERS = ("Ledger Acct", "Debit", "Credit", "Memo", "Ext Ref ID", "SC",
                    "Grant", "Proj", "Oper", "CC", "Bank Acct", "Additional Worktags")
 JOURNAL_AMOUNT_FORMAT = BUILTIN_FORMATS[43]  # Accounting format from the journal templates.
 PRINCIPAL_SECTIONS = ("payment", "loan_activity", "1621")
-COLLECTION_SECTIONS = ("payment", "record_ap", "5909R", "8309R")
-LOAN_DETAIL_SECTIONS = (*COLLECTION_SECTIONS, "payables", "1382", "record_ar",
-                        "loan_activity", "1621", "2881")
+COLLECTION_SECTIONS = ("payment", "5909R", "8309R")
+FOUNDATION_SECTIONS = ("payables", "1382", "record_ar")
+LOAN_DETAIL_SECTIONS = (*COLLECTION_SECTIONS, *FOUNDATION_SECTIONS, "loan_activity", "1621", "2881")
 SECTION_HEADINGS = {
     "payment": ("Principal Total", "Principal"),
     "5909R": ("Interest",),
     "8309R": ("Late Fees",),
     "payables": ("Mines & Foundation Payments", "Foundation Financials"),
     "1382": ("Mines Financials",),
+    "loan_activity": ("New loan activity",),
+}
+GROUP_SUBTOTALS = {
+    "8309R": ("Principle Subtotals", COLLECTION_SECTIONS),
+    "record_ar": ("Mines & Foundation Payments Subtotal", FOUNDATION_SECTIONS),
 }
 # Keep the reference summary's order without changing the existing loan tabs.
 RECON_LOAN_ORDER = ("694511", "694512", "694513", "694514", "694518", "694521", "694516")
@@ -151,9 +156,8 @@ def _foundation_payable_formulas(loan_sheet: str, totals: dict[str, int]) -> tup
     def sum_labeled(label: str) -> str:
         return f'SUMIFS({amounts},{labels},"{label}")'
 
-    # The signed interest subtotal already includes its transfer debit. The
-    # principal transfer is in 2881, so subtract it from collections separately.
-    due = [sum_labeled(AP_DUE_LABEL), sum_labeled(RECORD_AP_LABEL)]
+    # Payment Total and Interest on loans Total each include the transfer debit.
+    due = [sum_labeled(AP_DUE_LABEL)]
     due.extend(f"{loan_sheet}!H{totals[section]}" for section in ("payment", "5909R"))
     paid = ",".join(sum_labeled(label) for label in
                     (RECORD_AP_LABEL, AP_PAID_PREFIX + "5909R", AP_PAID_PREFIX + "8309R"))
@@ -174,8 +178,18 @@ def _raw_principal_balance(loan_sheet: str, detail_rows: dict[str, tuple[int, in
             continue
         amounts = f"{loan_sheet}!F{first}:F{last}"
         directions = f"{loan_sheet}!G{first}:G{last}"
-        terms.append(f'+SUMIFS({amounts},{directions},"Debit")-SUMIFS({amounts},{directions},"Credit")')
+        # The Payment block also displays 2881 offsets, which are outside 1621 principal.
+        payment_only = f',{loan_sheet}!A{first}:A{last},"Payment"' if section == "payment" else ""
+        terms.append(f'+SUMIFS({amounts},{directions},"Debit"{payment_only})'
+                     f'-SUMIFS({amounts},{directions},"Credit"{payment_only})')
     return "".join(terms)
+
+
+def _principal_payments(loan_sheet: str, bounds: tuple[int, int]) -> str:
+    first, last = bounds
+    if last < first:
+        return "0"
+    return f'SUMIF({loan_sheet}!A{first}:A{last},"Payment",{loan_sheet}!H{first}:H{last})'
 
 
 def _current_recon_sheet(
@@ -227,9 +241,10 @@ def _current_recon_sheet(
         opening = f"{loan_sheet}!F7"
         beginning = _raw_principal_balance(loan_sheet, detail_rows[project])
         sheet.cell(row, 4, f'=IF({opening}="",0,{beginning})')
-        for column, section in ((5, "1621"), (6, "loan_activity"), (7, "payment"),
-                                (10, "5909R"), (11, "8309R")):
+        for column, section in ((5, "1621"), (6, "loan_activity"), (10, "5909R"), (11, "8309R")):
             sheet.cell(row, column, f"={loan_sheet}!H{totals[section]}")
+        payments = _principal_payments(loan_sheet, detail_rows[project]["payment"])
+        sheet.cell(row, 7, f"={payments}")
         # All three columns already carry the confirmed Adjusted Amount signs.
         sheet.cell(row, 8, f"=SUM(E{row}:G{row})")
         sheet.cell(row, 12, f"=SUM(J{row}:K{row})")
@@ -250,7 +265,7 @@ def _current_recon_sheet(
         sheet.cell(pending, 2, f'=IF(B{row}="","",B{row})')
         sheet.cell(pending, 3, f"=C{row}")
         adjusted_opening = f"{loan_sheet}!H7"
-        adjusted_activity = ",".join(f"{loan_sheet}!H{totals[section]}" for section in PRINCIPAL_SECTIONS)
+        adjusted_activity = f"{payments},{loan_sheet}!H{totals['loan_activity']},{loan_sheet}!H{totals['1621']}"
         sheet.cell(pending, 4, f'=IF({opening}="",0,ROUND({beginning},2))')
         sheet.cell(pending, 5, f'=IF({adjusted_opening}="",0,ROUND(-SUM({adjusted_opening},{adjusted_activity}),2))')
         sheet.cell(pending, 6, f'=ROUND(D{pending}-E{pending},2)')
@@ -512,17 +527,18 @@ def build_workbook(
             label = payable_labels.get(row.source_row, row.label)
             section = row.section
             if label == AP_PAID_PREFIX + "2881":
-                section, label = "record_ap", RECORD_AP_LABEL
+                section, label = "payment", RECORD_AP_LABEL
             elif row.source_row in receivable_transfers:
                 section, label = "record_ar", RECORD_AR_LABEL
             displayed_rows[section].append((row, label))
         sections = LOAN_DETAIL_SECTIONS + (("other",) if displayed_rows["other"] else ())
         section_titles = SECTIONS | {
-            "record_ap": RECORD_AP_LABEL, "record_ar": RECORD_AR_LABEL,
+            "record_ar": RECORD_AR_LABEL,
             "other": "Other ledger activity — review",
         }
         detail_rows[project] = {}
         headings = []
+        group_totals = []
         for section in sections:
             headings.extend(_append(sheet, [label]) for label in SECTION_HEADINGS.get(section, ()))
             first = sheet.max_row + 1
@@ -540,11 +556,14 @@ def build_workbook(
                 sheet.cell(total_row, 8, f"=SUM(H{first}:H{last})")
             totals.append(total_row)
             subtotal_rows[project][section] = total_row
-            if section == "8309R":
-                collections = ",".join(f"H{subtotal_rows[project][key]}" for key in COLLECTION_SECTIONS)
-                collections_total = _append(sheet, ["Collections Subtotal"])
-                sheet.cell(collections_total, 8, f"=ROUND(SUM({collections}),2)")
-            if section not in {"payment", "1382"}:
+            if section in GROUP_SUBTOTALS:
+                _append(sheet, [])
+                group_label, group_sections = GROUP_SUBTOTALS[section]
+                terms = ",".join(f"H{subtotal_rows[project][key]}" for key in group_sections)
+                group_total = _append(sheet, [group_label])
+                sheet.cell(group_total, 8, f"=ROUND(SUM({terms}),2)")
+                group_totals.append(group_total)
+            if section != "1382":
                 _append(sheet, [])
         loan_total = _append(sheet, ["Loan Total"])
         # Reference subtotals only so detail rows are not counted a second time.
@@ -578,12 +597,13 @@ def build_workbook(
                 cell.alignment = Alignment(vertical="top", wrap_text=True)
             description = str(row[4].value or "")
             sheet.row_dimensions[row[0].row].height = max(22, 16 * ceil(max(len(description), 1) / 55))
-        for number in (*totals, collections_total):
+        for number in (*totals, *group_totals):
             for cell in sheet[number]:
                 cell.fill = SUBTOTAL_FILL
                 cell.font = Font(name="Aptos", size=12, bold=True)
             sheet.row_dimensions[number].height = 34
-        sheet.cell(collections_total, 8).number_format = VARIANCE_FORMAT
+        for number in group_totals:
+            sheet.cell(number, 8).number_format = VARIANCE_FORMAT
         for heading in headings:
             sheet.merge_cells(start_row=heading, start_column=1, end_row=heading, end_column=8)
             style_header_row(sheet, row_number=heading)

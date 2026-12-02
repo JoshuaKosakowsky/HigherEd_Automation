@@ -143,19 +143,22 @@ balance, row 8 its subtotal, and row 9 is blank. The detail follows the
 [loan-tab grouping in issue #44](https://github.com/JoshuaKosakowsky/HigherEd_Automation/issues/44#issuecomment-7295803209).
 
 - **Principal Total** groups **Principal**, **Interest**, and **Late Fees**,
-  in that order. Principal includes 1621 **Payment** lines with their own
-  **Payment Total**, followed by matched **Record AP - 2881** debits.
-  **Collections Subtotal** adds Payment Total, the Record AP subtotal,
-  Interest on loans Total (5909R), and Late fees on loans Total (8309R).
+  in that order. Principal interleaves 1621 **Payment** lines and matched
+  **Record AP - 2881** debits in date order. **Payment Total** adds both.
+  **Principle Subtotals** follows a blank row after Late fees on loans Total
+  and adds Payment Total, Interest on loans Total (5909R), and Late fees on
+  loans Total (8309R).
   For example, 300 in principal, 30 in interest, and 5 in late fees sum to
   335 until matching debits of 300, 30, and 5 bring the subtotal to 0.00.
 - **Mines & Foundation Payments** starts with **Foundation Financials**
   (2100 and 2402) and then **Mines Financials** (1382). Matched **Record AR -
   2881** booking credits and their own subtotal follow **1382 Totals**
   immediately. The 1382 subtotal and the AR summary use only the 1382 lines.
-- SIS **Loan Activity**, **1621 — Unclassified**, remaining **2881** activity,
-  and **Other ledger activity — review** are at the bottom before **Loan Total**
-  and the prior-year footnotes.
+  **Mines & Foundation Payments Subtotal** adds the 2100/2402, 1382, and
+  Record AR subtotals.
+- **New loan activity** groups SIS **Loan Activity**, **1621 — Unclassified**,
+  remaining **2881** activity, and **Other ledger activity — review** before
+  **Loan Total** and the prior-year footnotes.
 
 Transactions sort **newest to oldest** by Accounting Date within their
 sections. Same-date rows retain ascending journal number and original
@@ -175,7 +178,7 @@ their import status. A file with no usable configured-loan activity is rejected.
 **Loan Total** appears after the last section on every loan worksheet. Its
 Adjusted Amount formula adds Beginning Balance Total and each activity section
 subtotal exactly once, including unclassified and Other activity when present.
-The Collections Subtotal is a review figure above the Loan Total.
+The two group subtotals provide separate review figures above Loan Total.
 It updates when Adjusted Amount detail cells are edited. Empty sections
 contribute zero; a blank opening subtotal is ignored, leaving the total of
 available activity without filling in the missing opening balance.
@@ -218,7 +221,7 @@ The existing **Current FY Recon** mappings are:
 | Beginning Balance | Raw FY opening Amount + all uploaded 1621 debits - all uploaded 1621 credits |
 | Adjustments/Reclass | Existing 1621 — Unclassified Total; only the summary heading changed |
 | FY Loan Activity (Net) | Loan Activity Total, including disbursements and reversals |
-| FY Payments | Payment Total |
+| FY Payments | Adjusted Amount for 1621 Payment lines in the Principal block |
 | Net Change in Principal | Sum of Adjustments/Reclass, Loan Activity and Payments (E:G), excluding the opening balance |
 | Interest | Interest on loans Total (5909R) from that loan's own tab |
 | Late Charges | Late fees on loans Total (8309R) from that loan's own tab |
@@ -249,6 +252,8 @@ starts with the loan tab's **F7** raw FY opening, adds raw debit Amounts, and
 subtracts raw credit Amounts using `SUMIFS` for each 1621 detail range:
 Payment, Loan Activity, and 1621 — Unclassified. The ranges follow each loan's
 actual section sizes and keep AP offsets and other ledgers out of principal.
+Within the mixed Principal block, the formulas select the 1621 Payment
+lines by their Activity label.
 
 The raw source values retain their signs, including negative credits/debits.
 This is not an absolute-value conversion and does not use manually edited
@@ -341,9 +346,9 @@ matched 2402 credits as **AP due**, 2881 debits as **Record AP - 2881**,
 and interest and late-fee debits as **AP paid**.
 
 **Total Due to Foundation (N)** adds the matched 2402 credits and the
-untransferred principal and interest. Signed Payment and Interest activity
-includes the interest transfer debit; the matched 2881 debit also reduces
-untransferred principal. **Total Paid to Foundation (O)** sums the matched
+untransferred principal and interest. Payment Total includes the matched 2881
+debit, and Interest on loans Total includes the matched interest debit.
+**Total Paid to Foundation (O)** sums the matched
 2881, 5909R and 8309R debits. Late fees enter N through the posted 2402 credit
 and enter O through the matching debit. **Net AP (P)** adds N and O and displays
 **Review** if the AP figures are under review. Both net columns also calculate
@@ -534,9 +539,9 @@ JSON stops the run; restore its `.backup.json` or have the owner repair the cach
   dated August 1, 2026 stays in AR, giving 1382 Totals 25. With Beginning Balance
   Total -1,000 and no other activity, Loan Total is -975. Footnote edits do not
   affect either total.
-- Two Payment lines occupy rows 12–13, with Payment Total on row 14 and
-  Record AP activity immediately below it. Five Payment lines move Payment
-  Total to row 17. An empty Payment section puts its zero subtotal on row 12.
+- Two Payment or Record AP lines occupy rows 12–13, with the combined Payment
+  Total on row 14. Five lines move Payment Total to row 17. An empty Principal
+  block puts its zero subtotal on row 12.
 - July/August transactions retain individual dates under the same activity
   sections, with August activity above July activity. Identical lines are kept;
   source worksheets retain their uploaded order. SIS and Journal transactions
