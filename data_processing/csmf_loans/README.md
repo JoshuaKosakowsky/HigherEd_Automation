@@ -159,8 +159,9 @@ row 8 its subtotal, and row 9 is blank. The detail follows the
   a Record AR credit of 90 therefore total zero. **Mines & Foundation Payments
   Subtotal** adds the 2100/2402, 1382, and combined Record AR subtotals. The
   FY recon uses the SIS lines for principal and the 1382 lines for AR.
-- **New loan activity** groups **1621 — Unclassified**, remaining **2881**
-  activity, and **Other ledger activity — review** before **Loan Total**.
+- **Activity for Review** groups **1621 — Unclassified**, remaining **2881**
+  activity (including **Review AP — 2881**), and **Other ledger activity —
+  review** before **Loan Total**.
   When prior-year activity exists, a **Footnotes** header follows Loan Total.
 
 Transactions sort **newest to oldest** by Accounting Date within their

@@ -804,7 +804,7 @@ class CsmfTests(unittest.TestCase):
                      "Late fees on loans Total", "Principle Subtotals", "Mines & Foundation Payments",
                      "Foundation Financials", "Payables (2100/2402) Total", "Mines Financials",
                      "1382 Totals", "Record AR - 2881 Total",
-                     "Mines & Foundation Payments Subtotal", "New loan activity",
+                     "Mines & Foundation Payments Subtotal", "Activity for Review",
                      "1621 — Unclassified Total", "Payables (2881) Total", "Loan Total")
         order = [positions[label] for label in structure]
         self.assertEqual(order, sorted(order))
@@ -813,7 +813,7 @@ class CsmfTests(unittest.TestCase):
             ("2C6696", ("Principal", "Interest", "Late Fees")),
             ("50316E", ("Mines & Foundation Payments",)),
             ("78569B", ("Foundation Financials", "Mines Financials")),
-            ("28634C", ("New loan activity",)),
+            ("28634C", ("Activity for Review",)),
         ):
             for label in labels:
                 self.assertEqual(board_loan.cell(positions[label], 1).fill.fgColor.rgb[-6:], color, label)
@@ -848,7 +848,9 @@ class CsmfTests(unittest.TestCase):
         welch_loan = book[f"{LOANS[welch]} - {welch}"]
         welch_labels = [cell.value for cell in welch_loan["A"]]
         self.assertIn("Review AP — 2402", welch_labels)
-        self.assertIn("Review AP — 2881", welch_labels)
+        review_start = welch_labels.index("Activity for Review")
+        review_end = welch_labels.index("Payables (2881) Total")
+        self.assertIn("Review AP — 2881", welch_labels[review_start + 1:review_end])
         self.assertNotIn("Record AP - 2881", welch_labels)
         summary = book["Current FY Recon"]
         self.assertIn('"AP paid — 8309R"', summary["O9"].value)

@@ -48,15 +48,15 @@ PRINCIPAL_SECTIONS = ("payment", "record_ar", "1621")
 PRINCIPAL_LABEL_CRITERIA = {"payment": "Payment", "record_ar": f"<>{RECORD_AR_LABEL}"}
 COLLECTION_SECTIONS = ("payment", "5909R", "8309R")
 FOUNDATION_SECTIONS = ("payables", "1382", "record_ar")
-NEW_LOAN_SECTIONS = ("1621", "2881")
-LOAN_DETAIL_SECTIONS = (*COLLECTION_SECTIONS, *FOUNDATION_SECTIONS, *NEW_LOAN_SECTIONS)
+REVIEW_SECTIONS = ("1621", "2881")
+LOAN_DETAIL_SECTIONS = (*COLLECTION_SECTIONS, *FOUNDATION_SECTIONS, *REVIEW_SECTIONS)
 SECTION_HEADINGS = {
     "payment": ("Principal Total", "Principal"),
     "5909R": ("Interest",),
     "8309R": ("Late Fees",),
     "payables": ("Mines & Foundation Payments", "Foundation Financials"),
     "1382": ("Mines Financials",),
-    "1621": ("New loan activity",),
+    "1621": ("Activity for Review",),
 }
 LOAN_HEADING_COLORS = {
     "Principal": "2C6696",
@@ -65,12 +65,12 @@ LOAN_HEADING_COLORS = {
     "Mines & Foundation Payments": "50316E",
     "Foundation Financials": "78569B",
     "Mines Financials": "78569B",
-    "New loan activity": "28634C",
+    "Activity for Review": "28634C",
     "Footnotes": "CC4628",  # Mines Colorado Red.
 }
 SECTION_SUBTOTAL_FILLS = {
     **dict.fromkeys(FOUNDATION_SECTIONS, PatternFill("solid", fgColor="EBE0F4")),
-    **dict.fromkeys((*NEW_LOAN_SECTIONS, "other"), PatternFill("solid", fgColor="DDEFE4")),
+    **dict.fromkeys((*REVIEW_SECTIONS, "other"), PatternFill("solid", fgColor="DDEFE4")),
 }
 GROUP_SUBTOTALS = {
     "8309R": ("Principle Subtotals", COLLECTION_SECTIONS),
