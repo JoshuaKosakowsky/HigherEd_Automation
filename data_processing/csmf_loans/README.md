@@ -152,15 +152,13 @@ row 8 its subtotal, and row 9 is blank. The detail follows the
   For example, 300 in principal, 30 in interest, and 5 in late fees sum to
   335 until matching debits of 300, 30, and 5 bring the subtotal to 0.00.
 - **Mines & Foundation Payments** starts with **Foundation Financials**
-  (2100 and 2402) and then **Mines Financials** (1382). Matched **Record AR -
-  2881** booking credits and their own subtotal follow **1382 Totals**
-  immediately. SIS **Loan Disbursement** and **Loan Reversal** follow Record
-  AR with their own **Loan Activity Total**. The 1382 subtotal and the AR
-  summary use only the 1382 lines. **Mines & Foundation Payments Subtotal**
-  adds the 2100/2402, 1382, Record AR, and Loan Activity subtotals. For example,
-  a disbursement of 100 and a reversal of 10 net to -90 in Loan Activity. A
-  matching Record AR credit of 90 offsets it. If the other subtotals are zero,
-  the group subtotal is zero too.
+  (2100 and 2402) and then **Mines Financials**. After **1382 Totals**, matched
+  **Record AR - 2881** booking credits are interleaved in date order with SIS
+  **Loan Disbursement** and **Loan Reversal**. **Record AR - 2881 Total**
+  sums those three line types. A disbursement of 100, a reversal of 10, and
+  a Record AR credit of 90 therefore total zero. **Mines & Foundation Payments
+  Subtotal** adds the 2100/2402, 1382, and combined Record AR subtotals. The
+  FY recon uses the SIS lines for principal and the 1382 lines for AR.
 - **New loan activity** groups **1621 — Unclassified**, remaining **2881**
   activity, and **Other ledger activity — review** before **Loan Total**.
   When prior-year activity exists, a **Footnotes** header follows Loan Total.
