@@ -138,8 +138,9 @@ loan worksheets follow in this order:
 | 694518 | Lewis - 694518 |
 | 694521 | Pearson - 694521 |
 
-Rows 1–6 contain the report and column headers. Row 7 is the FY opening
-balance, row 8 its subtotal, and row 9 is blank. The detail follows the
+Rows 1–6 contain the report and column headers and stay visible when scrolling
+down. All columns scroll horizontally. Row 7 is the FY opening balance,
+row 8 its subtotal, and row 9 is blank. The detail follows the
 [loan-tab grouping in issue #44](https://github.com/JoshuaKosakowsky/HigherEd_Automation/issues/44#issuecomment-7295803209).
 
 - **Principal Total** groups **Principal**, **Interest**, and **Late Fees**,
@@ -158,7 +159,8 @@ balance, row 8 its subtotal, and row 9 is blank. The detail follows the
   Record AR subtotals.
 - **New loan activity** groups SIS **Loan Activity**, **1621 — Unclassified**,
   remaining **2881** activity, and **Other ledger activity — review** before
-  **Loan Total** and the prior-year footnotes.
+  **Loan Total**. When prior-year activity exists, a **Footnotes** header
+  follows Loan Total.
 
 Transactions sort **newest to oldest** by Accounting Date within their
 sections. Same-date rows retain ascending journal number and original

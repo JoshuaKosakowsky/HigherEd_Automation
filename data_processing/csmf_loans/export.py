@@ -47,7 +47,8 @@ JOURNAL_AMOUNT_FORMAT = BUILTIN_FORMATS[43]  # Accounting format from the journa
 PRINCIPAL_SECTIONS = ("payment", "loan_activity", "1621")
 COLLECTION_SECTIONS = ("payment", "5909R", "8309R")
 FOUNDATION_SECTIONS = ("payables", "1382", "record_ar")
-LOAN_DETAIL_SECTIONS = (*COLLECTION_SECTIONS, *FOUNDATION_SECTIONS, "loan_activity", "1621", "2881")
+NEW_LOAN_SECTIONS = ("loan_activity", "1621", "2881")
+LOAN_DETAIL_SECTIONS = (*COLLECTION_SECTIONS, *FOUNDATION_SECTIONS, *NEW_LOAN_SECTIONS)
 SECTION_HEADINGS = {
     "payment": ("Principal Total", "Principal"),
     "5909R": ("Interest",),
@@ -55,6 +56,20 @@ SECTION_HEADINGS = {
     "payables": ("Mines & Foundation Payments", "Foundation Financials"),
     "1382": ("Mines Financials",),
     "loan_activity": ("New loan activity",),
+}
+LOAN_HEADING_COLORS = {
+    "Principal": "2C6696",
+    "Interest": "2C6696",
+    "Late Fees": "2C6696",
+    "Mines & Foundation Payments": "50316E",
+    "Foundation Financials": "78569B",
+    "Mines Financials": "78569B",
+    "New loan activity": "28634C",
+    "Footnotes": "CC4628",  # Mines Colorado Red.
+}
+SECTION_SUBTOTAL_FILLS = {
+    **dict.fromkeys(FOUNDATION_SECTIONS, PatternFill("solid", fgColor="EBE0F4")),
+    **dict.fromkeys((*NEW_LOAN_SECTIONS, "other"), PatternFill("solid", fgColor="DDEFE4")),
 }
 GROUP_SUBTOTALS = {
     "8309R": ("Principle Subtotals", COLLECTION_SECTIONS),
@@ -502,7 +517,7 @@ def build_workbook(
             cancellation.check()
         sheet = book.create_sheet(f"{loan} - {project}")
         sheet.sheet_view.showGridLines = False
-        sheet.freeze_panes = "F7"
+        sheet.freeze_panes = "A7"
         _append(sheet, ["Find Journal Lines"])
         _append(sheet, [])
         _append(sheet, ["Fiscal Year", "Period", "Project", "Loan"])
@@ -515,7 +530,7 @@ def build_workbook(
         _append(sheet, ["Beginning Balance Total", None, None, None, None, None, None, None])
         sheet["H8"] = '=IF(COUNT(H7)=0,"",SUM(H7:H7))'
         _append(sheet, [])
-        totals = [8]
+        totals = {8: SUBTOTAL_FILL}
         subtotal_rows[project] = {"opening": 8}
         project_rows = [row for row in activity.rows if row.project == project and not row.prior_year_activity]
         footnote_rows = [row for row in activity.rows if row.project == project and row.prior_year_activity]
@@ -538,7 +553,7 @@ def build_workbook(
         }
         detail_rows[project] = {}
         headings = []
-        group_totals = []
+        group_totals = {}
         for section in sections:
             headings.extend(_append(sheet, [label]) for label in SECTION_HEADINGS.get(section, ()))
             first = sheet.max_row + 1
@@ -554,7 +569,8 @@ def build_workbook(
                                         0 if last < first else None])
             if last >= first:
                 sheet.cell(total_row, 8, f"=SUM(H{first}:H{last})")
-            totals.append(total_row)
+            fill = SECTION_SUBTOTAL_FILLS.get(section, SUBTOTAL_FILL)
+            totals[total_row] = fill
             subtotal_rows[project][section] = total_row
             if section in GROUP_SUBTOTALS:
                 _append(sheet, [])
@@ -562,20 +578,23 @@ def build_workbook(
                 terms = ",".join(f"H{subtotal_rows[project][key]}" for key in group_sections)
                 group_total = _append(sheet, [group_label])
                 sheet.cell(group_total, 8, f"=ROUND(SUM({terms}),2)")
-                group_totals.append(group_total)
+                group_totals[group_total] = fill
             if section != "1382":
                 _append(sheet, [])
         loan_total = _append(sheet, ["Loan Total"])
         # Reference subtotals only so detail rows are not counted a second time.
         sheet.cell(loan_total, 8, f"=SUM({','.join(f'H{number}' for number in totals)})")
-        totals.append(loan_total)
+        totals[loan_total] = SUBTOTAL_FILL
         subtotal_rows[project]["loan"] = loan_total
         footnote_headings = []
         for account, marker, caption in PRIOR_YEAR_FOOTNOTES:
             account_rows = [row for row in footnote_rows if row.account == account]
             if not account_rows:
                 continue
-            _append(sheet, [])
+            if not footnote_headings:
+                headings.append(_append(sheet, ["Footnotes"]))
+            else:
+                _append(sheet, [])
             footnote_headings.append(_append(sheet, [caption]))
             for row in account_rows:
                 if cancellation:
@@ -597,9 +616,9 @@ def build_workbook(
                 cell.alignment = Alignment(vertical="top", wrap_text=True)
             description = str(row[4].value or "")
             sheet.row_dimensions[row[0].row].height = max(22, 16 * ceil(max(len(description), 1) / 55))
-        for number in (*totals, *group_totals):
+        for number, fill in (totals | group_totals).items():
             for cell in sheet[number]:
-                cell.fill = SUBTOTAL_FILL
+                cell.fill = fill
                 cell.font = Font(name="Aptos", size=12, bold=True)
             sheet.row_dimensions[number].height = 34
         for number in group_totals:
@@ -607,6 +626,10 @@ def build_workbook(
         for heading in headings:
             sheet.merge_cells(start_row=heading, start_column=1, end_row=heading, end_column=8)
             style_header_row(sheet, row_number=heading)
+            cell = sheet.cell(heading, 1)
+            color = LOAN_HEADING_COLORS.get(cell.value)
+            if color:
+                cell.fill = PatternFill("solid", fgColor=color)
         for footnote_heading in footnote_headings:
             sheet.merge_cells(start_row=footnote_heading, start_column=1, end_row=footnote_heading, end_column=8)
             sheet.cell(footnote_heading, 1).font = Font(name="Aptos", size=12, italic=True, color="595959")

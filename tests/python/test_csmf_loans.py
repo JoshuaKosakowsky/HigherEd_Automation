@@ -491,7 +491,7 @@ class CsmfTests(unittest.TestCase):
                 self.assertEqual([sheet.cell(row, 8).value for row in (24, 25, 26)], [-40, -30, -20])
                 self.assertEqual(sheet["A42"].value, "Loan Total")
                 self.assertEqual(sheet["H42"].value, "=SUM(H8,H12,H15,H18,H27,H30,H31,H36,H38,H40)")
-                self.assertTrue(all(cell.value is None for cell in sheet[43]))
+                self.assertEqual(sheet["A43"].value, "Footnotes")
                 self.assertEqual(sheet["A44"].value,
                                  "Footnote* — Payment of a prior fiscal year obligation recorded in the current fiscal year.")
                 self.assertIn("A44:H44", sheet.merged_cells)
@@ -553,6 +553,9 @@ class CsmfTests(unittest.TestCase):
         for project, loan in LOANS.items():
             with self.subTest(project=project):
                 sheet = book[f"{loan} - {project}"]
+                self.assertEqual(sheet.freeze_panes, "A7")
+                self.assertIsNone(sheet.sheet_view.pane.xSplit)
+                self.assertEqual(sheet.sheet_view.pane.ySplit, 6)
                 self.assertEqual(sheet["H26"].value, "=SUM(H24:H25)")
                 self.assertEqual(sheet["A41"].value, "Payables (2881) Total")
                 self.assertEqual([sheet.cell(row, 1).value for row in (29, 30)], ["AR", "AR"])
@@ -561,6 +564,9 @@ class CsmfTests(unittest.TestCase):
                 self.assertEqual([sheet.cell(row, 8).value for row in (29, 30)], [25, -100])
                 self.assertEqual(sheet["A43"].value, "Loan Total")
                 self.assertEqual(sheet["H43"].value, "=SUM(H8,H12,H15,H18,H26,H31,H32,H37,H39,H41)")
+                self.assertEqual(sheet["A44"].value, "Footnotes")
+                self.assertEqual(sheet["A44"].fill.fgColor.rgb[-6:], "CC4628")
+                self.assertIn("A44:H44", sheet.merged_cells)
                 self.assertEqual(sheet["A45"].value,
                                  "Footnote* — Payment of a prior fiscal year obligation recorded in the current fiscal year.")
                 self.assertEqual(sheet["A46"].value, "Payables — 2100*")
@@ -574,7 +580,7 @@ class CsmfTests(unittest.TestCase):
                 for heading in (45, 48):
                     self.assertIn(f"A{heading}:H{heading}", sheet.merged_cells)
                     self.assertTrue(sheet.cell(heading, 1).font.italic)
-                    self.assertTrue(all(cell.value is None for cell in sheet[heading - 1]))
+                self.assertTrue(all(cell.value is None for cell in sheet[47]))
                 journals = [cell.value for cell in sheet["B"] if cell.row >= 7 and cell.value]
                 self.assertEqual(sorted(journals), sorted(row[2] for row in rows if row[0] == project))
                 self.assertNotIn("AR Total", [cell.value for cell in sheet["A"]])
@@ -600,6 +606,7 @@ class CsmfTests(unittest.TestCase):
                 self.assertEqual(sheet["H27"].value, 0)
                 self.assertEqual(sheet["A39"].value, "Loan Total")
                 self.assertEqual(sheet["H39"].value, "=SUM(H8,H12,H15,H18,H24,H27,H28,H33,H35,H37)")
+                self.assertEqual(sheet["A40"].value, "Footnotes")
                 self.assertEqual(sheet["A41"].value,
                                  "Footnote** — Prior fiscal year accounts receivable activity recorded in the current fiscal year.")
                 self.assertEqual(sheet.max_row, 44)
@@ -794,6 +801,25 @@ class CsmfTests(unittest.TestCase):
                      "New loan activity", "Payables (2881) Total", "Loan Total")
         order = [positions[label] for label in structure]
         self.assertEqual(order, sorted(order))
+        for color, labels in (
+            ("1F4E78", ("Principal Total",)),
+            ("2C6696", ("Principal", "Interest", "Late Fees")),
+            ("50316E", ("Mines & Foundation Payments",)),
+            ("78569B", ("Foundation Financials", "Mines Financials")),
+            ("28634C", ("New loan activity",)),
+        ):
+            for label in labels:
+                self.assertEqual(board_loan.cell(positions[label], 1).fill.fgColor.rgb[-6:], color, label)
+        for color, labels in (
+            ("CFDCE9", ("Principle Subtotals", "Loan Total")),
+            ("EBE0F4", ("Payables (2100/2402) Total", "1382 Totals", "Record AR - 2881 Total",
+                        "Mines & Foundation Payments Subtotal")),
+            ("DDEFE4", ("Loan Activity Total", "1621 — Unclassified Total", "Payables (2881) Total")),
+        ):
+            for label in labels:
+                self.assertTrue(all(cell.fill.fgColor.rgb[-6:] == color for cell in board_loan[positions[label]]),
+                                label)
+        self.assertNotIn("Footnotes", positions)
         payment_start = positions["Principal"] + 1
         payment_end = positions["Payment Total"] - 1
         self.assertEqual([board_loan[f"A{row}"].value for row in range(payment_start, payment_end + 1)],
