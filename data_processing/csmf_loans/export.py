@@ -46,8 +46,8 @@ JOURNAL_HEADERS = ("Ledger Acct", "Debit", "Credit", "Memo", "Ext Ref ID", "SC",
 JOURNAL_AMOUNT_FORMAT = BUILTIN_FORMATS[43]  # Accounting format from the journal templates.
 PRINCIPAL_SECTIONS = ("payment", "loan_activity", "1621")
 COLLECTION_SECTIONS = ("payment", "5909R", "8309R")
-FOUNDATION_SECTIONS = ("payables", "1382", "record_ar")
-NEW_LOAN_SECTIONS = ("loan_activity", "1621", "2881")
+FOUNDATION_SECTIONS = ("payables", "1382", "record_ar", "loan_activity")
+NEW_LOAN_SECTIONS = ("1621", "2881")
 LOAN_DETAIL_SECTIONS = (*COLLECTION_SECTIONS, *FOUNDATION_SECTIONS, *NEW_LOAN_SECTIONS)
 SECTION_HEADINGS = {
     "payment": ("Principal Total", "Principal"),
@@ -55,7 +55,7 @@ SECTION_HEADINGS = {
     "8309R": ("Late Fees",),
     "payables": ("Mines & Foundation Payments", "Foundation Financials"),
     "1382": ("Mines Financials",),
-    "loan_activity": ("New loan activity",),
+    "1621": ("New loan activity",),
 }
 LOAN_HEADING_COLORS = {
     "Principal": "2C6696",
@@ -73,7 +73,7 @@ SECTION_SUBTOTAL_FILLS = {
 }
 GROUP_SUBTOTALS = {
     "8309R": ("Principle Subtotals", COLLECTION_SECTIONS),
-    "record_ar": ("Mines & Foundation Payments Subtotal", FOUNDATION_SECTIONS),
+    "loan_activity": ("Mines & Foundation Payments Subtotal", FOUNDATION_SECTIONS),
 }
 # Keep the reference summary's order without changing the existing loan tabs.
 RECON_LOAN_ORDER = ("694511", "694512", "694513", "694514", "694518", "694521", "694516")
