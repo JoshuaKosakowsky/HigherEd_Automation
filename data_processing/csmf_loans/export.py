@@ -335,11 +335,16 @@ def _current_recon_sheet(
         beginning = _raw_principal_balance(loan_sheet, detail, before=REPORT_MONTH_START if period_view else "")
         sheet.cell(row, 4, f'=IF({opening}="",0,{beginning})')
         if period_view:
-            for column, section in ((6, "payment"), (7, "5909R"), (8, "8309R"), (11, "1621"), (12, "record_ar")):
+            for column, section in ((6, "payment"), (7, "5909R"), (8, "8309R"), (11, "1621")):
                 amount = _adjusted_period_activity(loan_sheet, detail[section], month_only=True,
                                                    label=PRINCIPAL_LABEL_CRITERIA.get(section, ""))
                 sheet.cell(row, column, f"={amount}" if amount != "0" else 0)
             sheet.cell(row, 9, f"=ROUND(SUM(F{row}:H{row}),2)")
+            loan_activity = _adjusted_period_activity(
+                loan_sheet, detail["record_ar"], label=PRINCIPAL_LABEL_CRITERIA["record_ar"], month_only=True,
+            )
+            # In the period AR block, a net disbursement increases the amount due from the Foundation.
+            sheet.cell(row, 12, f"=-{loan_activity}" if loan_activity != "0" else 0)
             sheet.cell(row, 13, f"=ROUND(SUM(K{row}:L{row}),2)")
             expected = _raw_principal_balance(loan_sheet, detail, before=NEXT_REPORT_MONTH)
             adjusted_activity = ",".join(

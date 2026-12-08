@@ -209,9 +209,11 @@ selects December 2026 (FY2027 P06), and January 5, 2027 selects December 2026.
 - **AR** shows unclassified 1621 activity in **Adjustments/Reclass** and
   SIS disbursements and reversals in **Loan Activity (Net)** for the period.
   Adjustments/Reclass is zero when no unclassified 1621 activity contributes.
+  **Loan Activity (Net)** displays disbursements as positive and reversals
+  as negative, so net disbursements increase the amount due from the Foundation.
   **Total Due From Foundation** adds the two displayed amounts with their
   existing signs. For example, an unclassified credit of 3 and a SIS
-  disbursement of 60 show as 3 and -60, for a total of -57.
+  disbursement of 60 show as 3 and 60, for a total of 63.
 - **Pending Items** compares raw and adjusted 1621 principal through month-end.
   The tab identifies a selected period with no uploaded activity. If the
   report month falls outside the uploaded FY, it identifies both fiscal

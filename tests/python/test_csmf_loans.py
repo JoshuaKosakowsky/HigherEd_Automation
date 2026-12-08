@@ -758,7 +758,9 @@ class CsmfTests(unittest.TestCase):
         self.assertIn('"<"&$D$3', sheet["D7"].value)
         self.assertNotIn("EDATE", sheet["D7"].value)
         self.assertIn('"Payment"', sheet["F7"].value)
+        self.assertTrue(sheet["L7"].value.startswith("=-SUMIFS("))
         self.assertIn('"<>Record AR - 2881"', sheet["L7"].value)
+        self.assertEqual(sheet["L8"].value, 0)
         unclassified_row, = [cell.row for cell in book["Parsons - 694511"]["A"]
                              if cell.value == "1621 — Unclassified"]
         self.assertTrue(sheet["K7"].value.startswith(
@@ -773,6 +775,7 @@ class CsmfTests(unittest.TestCase):
         self.assertEqual(sheet["F20"].value, "=ROUND(D20-E20,2)")
         self.assertIn("adds the month's Payments, Interest, and Late Charges", sheet["A17"].value)
         self.assertIn("adds Adjustments/Reclass and Loan Activity (Net)", sheet["A17"].value)
+        self.assertTrue(book["Current FY Recon"]["F7"].value.startswith("=SUMIF("))
         self.assertNotIn("EDATE", book["Current FY Recon"]["N7"].value)
         self.assertIn('"Debit"', book["Current FY Recon"]["Q7"].value)
         self.assertNotIn("EDATE", book["Current FY Recon"]["Q7"].value)

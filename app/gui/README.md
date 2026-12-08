@@ -426,8 +426,9 @@ amount and provenance. The FY view summarizes all uploaded activity.
 Current Period Activity uses the previous month for runs on days 1–10 and the
 current month on day 11 or later. Total Due to Foundation adds the displayed
 month's payments, interest, and late charges. Total Due From Foundation adds
-the displayed month's Adjustments/Reclass and Loan Activity (Net). Pending
-Items uses FY activity through the end of the displayed month.
+the month's Adjustments/Reclass and Loan Activity (Net), with disbursements
+shown as positive and reversals as negative. Pending Items uses FY activity
+through the end of the displayed month.
 As of 0.30.5, 1621 SIS debits are Loan Disbursements and SIS credits are Loan
 Reversals. Sources containing Journal are Payments; other 1621 sources remain
 unclassified. As of 0.30.8, Adjusted Amount reverses every debit's sign across
