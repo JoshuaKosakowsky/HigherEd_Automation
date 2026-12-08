@@ -752,20 +752,30 @@ class CsmfTests(unittest.TestCase):
         for cell in ("F7", "G7", "H7", "K7", "L7"):
             self.assertIn('">="&$D$3', sheet[cell].value)
             self.assertIn('"<"&EDATE($D$3,1)', sheet[cell].value)
-        for cell in ("M7", "D20", "E20"):
+        for cell in ("D20", "E20"):
             self.assertIn('"<"&EDATE($D$3,1)', sheet[cell].value)
             self.assertNotIn('">="&$D$3', sheet[cell].value)
         self.assertIn('"<"&$D$3', sheet["D7"].value)
         self.assertNotIn("EDATE", sheet["D7"].value)
         self.assertIn('"Payment"', sheet["F7"].value)
         self.assertIn('"<>Record AR - 2881"', sheet["L7"].value)
-        self.assertIn('"Debit"', sheet["M7"].value)
+        unclassified_row, = [cell.row for cell in book["Parsons - 694511"]["A"]
+                             if cell.value == "1621 — Unclassified"]
+        self.assertTrue(sheet["K7"].value.startswith(
+            f"=SUMIFS('Parsons - 694511'!H{unclassified_row}:H{unclassified_row},"
+        ))
+        self.assertEqual(sheet["K8"].value, 0)
         for row in range(7, 14):
             self.assertEqual(sheet[f"I{row}"].value, f"=ROUND(SUM(F{row}:H{row}),2)")
+            self.assertEqual(sheet[f"M{row}"].value, f"=ROUND(SUM(K{row}:L{row}),2)")
         self.assertEqual(sheet["I14"].value, "=SUM(I7:I13)")
+        self.assertEqual(sheet["M14"].value, "=SUM(M7:M13)")
         self.assertEqual(sheet["F20"].value, "=ROUND(D20-E20,2)")
         self.assertIn("adds the month's Payments, Interest, and Late Charges", sheet["A17"].value)
+        self.assertIn("adds Adjustments/Reclass and Loan Activity (Net)", sheet["A17"].value)
         self.assertNotIn("EDATE", book["Current FY Recon"]["N7"].value)
+        self.assertIn('"Debit"', book["Current FY Recon"]["Q7"].value)
+        self.assertNotIn("EDATE", book["Current FY Recon"]["Q7"].value)
 
     def test_current_fy_recon_links_dynamic_subtotals_for_all_uploaded_periods(self):
         rows = []

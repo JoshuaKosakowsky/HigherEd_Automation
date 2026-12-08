@@ -278,7 +278,7 @@ def _current_recon_sheet(
             "L6": f"{period}\nLoan Activity (Net)", "M6": "Total Due From\nFoundation",
             "A16": "Beginning Balance = FY opening + 1621 debits - credits dated before the reconciliation month.",
             "A17": ("Total Due to Foundation adds the month's Payments, Interest, and Late Charges. "
-                    "Total Due From Foundation includes FY activity through month-end."),
+                    "Total Due From Foundation adds Adjustments/Reclass and Loan Activity (Net)."),
         })
         summary_merges = ("A5:D5", "F5:I5", "K5:M5")
         summary_amount_columns = (4, 6, 7, 8, 9, 11, 12, 13)
@@ -340,12 +340,12 @@ def _current_recon_sheet(
                                                    label=PRINCIPAL_LABEL_CRITERIA.get(section, ""))
                 sheet.cell(row, column, f"={amount}" if amount != "0" else 0)
             sheet.cell(row, 9, f"=ROUND(SUM(F{row}:H{row}),2)")
+            sheet.cell(row, 13, f"=ROUND(SUM(K{row}:L{row}),2)")
             expected = _raw_principal_balance(loan_sheet, detail, before=NEXT_REPORT_MONTH)
             adjusted_activity = ",".join(
                 _adjusted_period_activity(loan_sheet, detail[section], label=PRINCIPAL_LABEL_CRITERIA.get(section, ""))
                 for section in PRINCIPAL_SECTIONS
             )
-            receivable_columns = ((13, "Debit"),)
         else:
             for column, section in ((5, "1621"), (10, "5909R"), (11, "8309R")):
                 sheet.cell(row, column, f"={loan_sheet}!H{totals[section]}")
@@ -361,16 +361,14 @@ def _current_recon_sheet(
             sheet.cell(row, 15, paid)
             expected = beginning
             adjusted_activity = f"{payments},{loan_activity},{loan_sheet}!H{totals['1621']}"
-            receivable_columns = ((17, "Debit"), (18, "Credit"))
-        first_ar, last_ar = detail["1382"]
-        for column, direction in receivable_columns:
-            if last_ar < first_ar:
-                sheet.cell(row, column, 0)
-                continue
-            amounts = f"{loan_sheet}!H{first_ar}:H{last_ar}"
-            directions = f"{loan_sheet}!G{first_ar}:G{last_ar}"
-            cutoff = _date_filter(loan_sheet, first_ar, last_ar, NEXT_REPORT_MONTH) if period_view else ""
-            sheet.cell(row, column, f'=ROUND(-SUMIFS({amounts},{directions},"{direction}"{cutoff}),2)')
+            first_ar, last_ar = detail["1382"]
+            for column, direction in ((17, "Debit"), (18, "Credit")):
+                if last_ar < first_ar:
+                    sheet.cell(row, column, 0)
+                    continue
+                amounts = f"{loan_sheet}!H{first_ar}:H{last_ar}"
+                directions = f"{loan_sheet}!G{first_ar}:G{last_ar}"
+                sheet.cell(row, column, f'=ROUND(-SUMIFS({amounts},{directions},"{direction}"),2)')
         adjusted_opening = f"{loan_sheet}!H7"
         sheet.cell(pending, 4, f'=IF({opening}="",0,ROUND({expected},2))')
         sheet.cell(pending, 5, f'=IF({adjusted_opening}="",0,ROUND(-SUM({adjusted_opening},{adjusted_activity}),2))')

@@ -206,9 +206,12 @@ selects December 2026 (FY2027 P06), and January 5, 2027 selects December 2026.
   **Total Due to Foundation** adds those three displayed amounts for each
   loan. For example, November payments of 20, interest of 9 and late charges
   of 4 produce a total of 33 even when October also had interest.
-- **AR** shows period 1621 adjustments/reclass and SIS loan activity, plus
-  cumulative Total Due From Foundation from regular 1382 debits through
-  month-end. A December 1 posting is outside all three November calculations.
+- **AR** shows unclassified 1621 activity in **Adjustments/Reclass** and
+  SIS disbursements and reversals in **Loan Activity (Net)** for the period.
+  Adjustments/Reclass is zero when no unclassified 1621 activity contributes.
+  **Total Due From Foundation** adds the two displayed amounts with their
+  existing signs. For example, an unclassified credit of 3 and a SIS
+  disbursement of 60 show as 3 and -60, for a total of -57.
 - **Pending Items** compares raw and adjusted 1621 principal through month-end.
   The tab identifies a selected period with no uploaded activity. If the
   report month falls outside the uploaded FY, it identifies both fiscal
