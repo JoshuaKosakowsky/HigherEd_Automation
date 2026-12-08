@@ -116,10 +116,11 @@ can stay blank while their loan tabs and activity remain available.
 As of 0.30.5, 1621 SIS rows are Loan Activity (disbursements or reversals), and
 sources containing Journal are Payments; other 1621 sources remain unclassified.
 As of 0.30.8, every debit has its sign flipped in Adjusted Amount, while credits
-retain their source value. As of 0.30.31, the workbook opens on **CSMF Payable**
-and lists **CSMF Receivable** and **Current FY Recon** before the loan tabs.
-Current FY Recon summarizes all uploaded FY activity, including Foundation AP
-and AR. Pending Items compares raw and adjusted 1621 ending principal. See the
+retain their source value. The workbook opens on **CSMF Payable**, followed by
+**CSMF Receivable**, **Current Period Activity**, and **Current FY Recon**.
+Current Period Activity reports the previous month on run days 1–10 and the
+current month from day 11 onward. Current FY Recon summarizes all uploaded FY
+activity. Pending Items compares raw and adjusted 1621 ending principal. See the
 [CSMF technical guide](data_processing/csmf_loans/README.md).
 
 **W&F - Banner Recon** (0.23.4) compares one combined Banner collections

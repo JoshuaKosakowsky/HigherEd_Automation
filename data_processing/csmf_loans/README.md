@@ -124,9 +124,9 @@ reports their count for review.
 
 ## Workbook
 
-As of 0.30.31, the workbook opens on **CSMF Payable - JR1XXXXXXXXX**, followed
-by **CSMF Receivable - JR1XXXXXXXXX** and **Current FY Recon**. The seven
-loan worksheets follow in this order:
+The workbook opens on **CSMF Payable - JR1XXXXXXXXX**, followed by
+**CSMF Receivable - JR1XXXXXXXXX**, **Current Period Activity**, and
+**Current FY Recon**. The seven loan worksheets follow in this order:
 
 | Project | Worksheet |
 |---|---|
@@ -140,29 +140,29 @@ loan worksheets follow in this order:
 
 Rows 1–6 contain the report and column headers and stay visible when scrolling
 down. All columns scroll horizontally. Row 7 is the FY opening balance,
-row 8 its subtotal, and row 9 is blank. The detail follows the
-[loan-tab grouping in issue #44](https://github.com/JoshuaKosakowsky/HigherEd_Automation/issues/44#issuecomment-7295803209).
+row 8 its subtotal, and row 9 is blank. The group and section headings are
+left-aligned. See the
+[December 8 layout request in issue #44](https://github.com/JoshuaKosakowsky/HigherEd_Automation/issues/44#issuecomment-7528783195).
 
-- **Principal Total** groups **Principal**, **Interest**, and **Late Fees**,
-  in that order. Principal interleaves 1621 **Payment** lines and matched
-  **Record AP - 2881** debits in date order. **Payment Total** adds both.
-  **Principle Subtotals** follows a blank row after Late fees on loans Total
-  and adds Payment Total, Interest on loans Total (5909R), and Late fees on
-  loans Total (8309R).
+- **Current FY Loan Activity** groups **Principal**, **Interest**, **Late Fees**,
+  and **Loan Disbursements/Reversals**, in that order. Principal interleaves
+  1621 **Payment** lines and matched **Record AP - 2881** debits in date order.
+  **Payment Total** adds both. **Current FY Loan Subtotals** adds Payment Total,
+  Interest on loans Total (5909R), Late fees on loans Total (8309R), and
+  **Record AR - 2881 Total**. The last block starts one blank row below
+  the late fees subtotal. It interleaves SIS disbursements and reversals with
+  matched **Record AR - 2881** booking credits in date order. A disbursement of
+  100, reversal of 10 and Record AR credit of 90 net to zero in that block.
   For example, 300 in principal, 30 in interest, and 5 in late fees sum to
   335 until matching debits of 300, 30, and 5 bring the subtotal to 0.00.
-- **Mines & Foundation Payments** starts with **Foundation Financials**
-  (2100 and 2402) and then **Mines Financials**. After **1382 Totals**, matched
-  **Record AR - 2881** booking credits are interleaved in date order with SIS
-  **Loan Disbursement** and **Loan Reversal**. **Record AR - 2881 Total**
-  sums those three line types. A disbursement of 100, a reversal of 10, and
-  a Record AR credit of 90 therefore total zero. **Mines & Foundation Payments
-  Subtotal** adds the 2100/2402, 1382, and combined Record AR subtotals. The
-  FY recon uses the SIS lines for principal and the 1382 lines for AR.
+- **Mines & Foundation Payments** starts with **Mines Payables** (2100 and
+  2402) and then **Mines Receivables** (1382). **Mines & Foundation Payments
+  Subtotal** adds those two subtotals. The summaries use the SIS lines for
+  principal and the 1382 lines for AR.
 - **Activity for Review** groups **1621 — Unclassified**, remaining **2881**
   activity (including **Review AP — 2881**), and **Other ledger activity —
   review** before **Loan Total**.
-  When prior-year activity exists, a **Footnotes** header follows Loan Total.
+  When prior-year activity exists, **Prior FY Loan Activity** follows Loan Total.
 
 Transactions sort **newest to oldest** by Accounting Date within their
 sections. Same-date rows retain ascending journal number and original
@@ -191,6 +191,26 @@ available activity without filling in the missing opening balance.
 source values, and import status in single-line rows. `Opening Balances`
 is the final tab. It records each project's value, original upload timestamp,
 and source filename, including those retained from older Trial Balance uploads.
+
+### Current Period Activity
+
+The local run date selects the reporting month in **D3**. Days 1–10 select
+the previous calendar month. Day 11 onward selects the current month. For
+example, December 8, 2026 selects November 2026 (FY2027 P05), December 11
+selects December 2026 (FY2027 P06), and January 5, 2027 selects December 2026.
+
+- **Loan Balance** adds raw 1621 debits minus credits before the selected month
+  to the FY opening balance. An October SIS debit of 100 against a FY opening
+  of 1,000 makes the November beginning balance 1,100.
+- **AP** shows period payments, 5909R interest, 8309R late charges, and
+  cumulative Total Due to Foundation through month-end.
+- **AR** shows period 1621 adjustments/reclass and SIS loan activity, plus
+  cumulative Total Due From Foundation from regular 1382 debits through
+  month-end. A December 1 posting is outside all three November calculations.
+- **Pending Items** compares raw and adjusted 1621 principal through month-end.
+  The tab identifies a selected period with no uploaded activity. If the
+  report month falls outside the uploaded FY, it identifies both fiscal
+  years and leaves the period amounts blank.
 
 ### Current FY Recon
 
@@ -453,7 +473,7 @@ does not apply a second adjustment or change saved balances.
 In 0.30.10, the owner extended the same inclusive July 31 cutoff to **1382**
 and explicitly confirmed that it applies to **every Source**, including blank
 Source values. For FY2027, July 1–31, 2026 activity moves below Loan Total;
-August 1, 2026 onward stays in the regular AR section under Mines Financials.
+August 1, 2026 onward stays in the regular AR section under Mines Receivables.
 The selected FY validation remains in effect, so prior/next-FY dates are still
 rejected. This does not broaden the Source restriction for 2100.
 
@@ -535,7 +555,7 @@ JSON stops the run; restore its `.backup.json` or have the owner repair the cach
   Adjusted Amount -100. Interest, late fees and Other ledger debits follow the
   same sign rule. Credit values remain unchanged in every section.
 - A 1382 debit of 100 and credit of 25 dated August 1 or later appear as two AR
-  rows under Mines Financials, with Adjusted Amounts -100 and 25.
+  rows under Mines Receivables, with Adjusted Amounts -100 and 25.
   1382 Totals is -75 and adds -75 to Loan Total. Source values remain 100 and 25
   in the original order on Journal Lines, with Import Status Included.
 - For FY2027, a 1382 debit of 100 dated July 31, 2026 moves to the AR footnote

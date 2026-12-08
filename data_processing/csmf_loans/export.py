@@ -1,4 +1,4 @@
-"""R1 loan worksheets, journal drafts, and fiscal-year reconciliation."""
+"""R1 loan worksheets, journal drafts, and period and fiscal-year summaries."""
 
 from __future__ import annotations
 
@@ -14,7 +14,7 @@ from openpyxl.styles.numbers import BUILTIN_FORMATS
 from openpyxl.utils import get_column_letter
 from openpyxl.worksheet.worksheet import Worksheet
 
-from data_processing.shared.source_exports import SourceData
+from data_processing.shared.source_exports import SourceData, fiscal_scope
 from data_processing.shared.xlsx_output_format import (
     CURRENCY_FORMAT, apply_default_font, format_table_columns, style_header_row,
 )
@@ -46,36 +46,40 @@ JOURNAL_HEADERS = ("Ledger Acct", "Debit", "Credit", "Memo", "Ext Ref ID", "SC",
 JOURNAL_AMOUNT_FORMAT = BUILTIN_FORMATS[43]  # Accounting format from the journal templates.
 PRINCIPAL_SECTIONS = ("payment", "record_ar", "1621")
 PRINCIPAL_LABEL_CRITERIA = {"payment": "Payment", "record_ar": f"<>{RECORD_AR_LABEL}"}
-COLLECTION_SECTIONS = ("payment", "5909R", "8309R")
-FOUNDATION_SECTIONS = ("payables", "1382", "record_ar")
+FY_LOAN_SECTIONS = ("payment", "5909R", "8309R", "record_ar")
+FOUNDATION_SECTIONS = ("payables", "1382")
 REVIEW_SECTIONS = ("1621", "2881")
-LOAN_DETAIL_SECTIONS = (*COLLECTION_SECTIONS, *FOUNDATION_SECTIONS, *REVIEW_SECTIONS)
+LOAN_DETAIL_SECTIONS = (*FY_LOAN_SECTIONS, *FOUNDATION_SECTIONS, *REVIEW_SECTIONS)
 SECTION_HEADINGS = {
-    "payment": ("Principal Total", "Principal"),
+    "payment": ("Current FY Loan Activity", "Principal"),
     "5909R": ("Interest",),
     "8309R": ("Late Fees",),
-    "payables": ("Mines & Foundation Payments", "Foundation Financials"),
-    "1382": ("Mines Financials",),
+    "record_ar": ("Loan Disbursements/Reversals",),
+    "payables": ("Mines & Foundation Payments", "Mines Payables"),
+    "1382": ("Mines Receivables",),
     "1621": ("Activity for Review",),
 }
 LOAN_HEADING_COLORS = {
     "Principal": "2C6696",
     "Interest": "2C6696",
     "Late Fees": "2C6696",
+    "Loan Disbursements/Reversals": "2C6696",
     "Mines & Foundation Payments": "50316E",
-    "Foundation Financials": "78569B",
-    "Mines Financials": "78569B",
+    "Mines Payables": "78569B",
+    "Mines Receivables": "78569B",
     "Activity for Review": "28634C",
-    "Footnotes": "CC4628",  # Mines Colorado Red.
+    "Prior FY Loan Activity": "CC4628",  # Mines Colorado Red.
 }
 SECTION_SUBTOTAL_FILLS = {
     **dict.fromkeys(FOUNDATION_SECTIONS, PatternFill("solid", fgColor="EBE0F4")),
     **dict.fromkeys((*REVIEW_SECTIONS, "other"), PatternFill("solid", fgColor="DDEFE4")),
 }
 GROUP_SUBTOTALS = {
-    "8309R": ("Principle Subtotals", COLLECTION_SECTIONS),
-    "record_ar": ("Mines & Foundation Payments Subtotal", FOUNDATION_SECTIONS),
+    "record_ar": ("Current FY Loan Subtotals", FY_LOAN_SECTIONS),
+    "1382": ("Mines & Foundation Payments Subtotal", FOUNDATION_SECTIONS),
 }
+REPORT_MONTH_START = "$D$3"
+NEXT_REPORT_MONTH = "EDATE($D$3,1)"
 # Keep the reference summary's order without changing the existing loan tabs.
 RECON_LOAN_ORDER = ("694511", "694512", "694513", "694514", "694518", "694521", "694516")
 # Reference identifiers remain useful even though Unisa reports are not inputs.
@@ -165,19 +169,46 @@ def _payable_draft_amounts(project_rows: list[Activity], labels: dict[int, str])
     return amounts
 
 
-def _foundation_payable_formulas(loan_sheet: str, totals: dict[str, int]) -> tuple[str, str]:
+def _date_filter(
+    loan_sheet: str, first: int, last: int, before: str, *, from_report_month: bool = False,
+) -> str:
+    dates = f"{loan_sheet}!C{first}:C{last}"
+    start = f',{dates},">="&{REPORT_MONTH_START}' if from_report_month else ""
+    return f'{start},{dates},"<"&{before}'
+
+
+def _adjusted_period_activity(
+    loan_sheet: str, bounds: tuple[int, int], *, label: str = "", month_only: bool = False,
+) -> str:
+    first, last = bounds
+    if last < first:
+        return "0"
+    amounts = f"{loan_sheet}!H{first}:H{last}"
+    filter_by_label = f',{loan_sheet}!A{first}:A{last},"{label}"' if label else ""
+    dates = _date_filter(loan_sheet, first, last, NEXT_REPORT_MONTH, from_report_month=month_only)
+    return f"SUMIFS({amounts}{filter_by_label}{dates})"
+
+
+def _foundation_payable_formulas(
+    loan_sheet: str, totals: dict[str, int], detail_rows: dict[str, tuple[int, int]], *,
+    through_month: bool = False,
+) -> tuple[str, str]:
     end = totals["loan"] - 1
     amounts = f"{loan_sheet}!H10:H{end}"
     labels = f"{loan_sheet}!A10:A{end}"
+    cutoff = _date_filter(loan_sheet, 10, end, NEXT_REPORT_MONTH) if through_month else ""
+
     def sum_labeled(label: str) -> str:
-        return f'SUMIFS({amounts},{labels},"{label}")'
+        return f'SUMIFS({amounts},{labels},"{label}"{cutoff})'
 
     # Payment Total and Interest on loans Total each include the transfer debit.
     due = [sum_labeled(AP_DUE_LABEL)]
-    due.extend(f"{loan_sheet}!H{totals[section]}" for section in ("payment", "5909R"))
+    for section in ("payment", "5909R"):
+        due.append(_adjusted_period_activity(loan_sheet, detail_rows[section]) if through_month
+                   else f"{loan_sheet}!H{totals[section]}")
     paid = ",".join(sum_labeled(label) for label in
                     (RECORD_AP_LABEL, AP_PAID_PREFIX + "5909R", AP_PAID_PREFIX + "8309R"))
-    review = "+".join(f'COUNTIFS({labels},"{AP_REVIEW_PREFIX}{account}")'
+    review = "+".join(f'COUNTIFS({labels},"{AP_REVIEW_PREFIX}{account}"{cutoff})'
                       for account in ("2402", *AP_PAID_ACCOUNTS))
     return (
         f'=IF({review}>0,"Review",ROUND(SUM({",".join(due)}),2))',
@@ -185,7 +216,9 @@ def _foundation_payable_formulas(loan_sheet: str, totals: dict[str, int]) -> tup
     )
 
 
-def _raw_principal_balance(loan_sheet: str, detail_rows: dict[str, tuple[int, int]]) -> str:
+def _raw_principal_balance(
+    loan_sheet: str, detail_rows: dict[str, tuple[int, int]], *, before: str = "",
+) -> str:
     # The 1621 sections are separated by other ledgers on the loan tab.
     terms = [f"{loan_sheet}!F7"]
     for section in PRINCIPAL_SECTIONS:
@@ -197,8 +230,9 @@ def _raw_principal_balance(loan_sheet: str, detail_rows: dict[str, tuple[int, in
         # Payment and Record AR both display 2881 offsets alongside 1621 principal.
         criterion = PRINCIPAL_LABEL_CRITERIA.get(section)
         principal_only = f',{loan_sheet}!A{first}:A{last},"{criterion}"' if criterion else ""
-        terms.append(f'+SUMIFS({amounts},{directions},"Debit"{principal_only})'
-                     f'-SUMIFS({amounts},{directions},"Credit"{principal_only})')
+        cutoff = _date_filter(loan_sheet, first, last, before) if before else ""
+        terms.append(f'+SUMIFS({amounts},{directions},"Debit"{principal_only}{cutoff})'
+                     f'-SUMIFS({amounts},{directions},"Credit"{principal_only}{cutoff})')
     return "".join(terms)
 
 
@@ -212,97 +246,157 @@ def _adjusted_principal(loan_sheet: str, bounds: tuple[int, int], section: str) 
 
 def _current_recon_sheet(
     sheet: Worksheet, activity: LoanActivity, subtotal_rows: dict[str, dict[str, int]],
-    detail_rows: dict[str, dict[str, tuple[int, int]]],
+    detail_rows: dict[str, dict[str, tuple[int, int]]], *, period_month: date | None = None,
 ) -> None:
-    """Summarize all uploaded activity for the fiscal year."""
-    month = max(row.day for row in activity.rows).replace(day=1)
+    """Write either the reporting-month summary or the full uploaded FY summary."""
+    period_view = period_month is not None
+    month = period_month or max(row.day for row in activity.rows).replace(day=1)
     scope = f"FY{activity.fiscal_year}"
     sheet.sheet_view.showGridLines = False
     sheet["A1"] = "Donor Restricted Student Loans - Administered by School"
-    sheet["A2"] = f"{scope} — All uploaded activity"
-    sheet["H2"] = "Included periods: " + ", ".join(activity.periods)
     sheet["A3"] = "Reconciliation month"
     sheet["D3"] = month
     sheet["D3"].number_format = "mmmm yyyy"
     labels = {
-        "N4": "AP", "Q4": "AR", "A5": "Loan Information", "J5": "Interest and Fees",
-        "N5": "Total Due to\nFoundation", "O5": "Total Paid to\nFoundation",
-        "P5": "Net AP", "Q5": "Total Due From\nFoundation", "R5": "Total Paid From\nFoundation", "S5": "Net AR",
         "A6": "Loan", "B6": "Unisa\nAcct", "C6": "Project", "D6": "Beginning\nBalance",
-        "E6": "Adjustments/\nReclass", "F6": f"{scope}\nLoan Activity (Net)",
-        "G6": f"{scope}\nPayments", "H6": "Net Change\nin Principal",
-        "J6": "Interest", "K6": "Late Charges", "L6": "Total\nInterest and Fees",
         "A14": "Totals", "A18": "Pending Items", "A19": "Loan", "B19": "Unisa\nAcct", "C19": "Project",
         "D19": "Expected Ending\nPrincipal", "E19": "GL Principal\n(1621)", "F19": "Variance",
         "G19": "Notes / Outstanding Items", "A27": "Totals",
-        "A16": "Beginning Balance = FY opening + all uploaded 1621 debits - credits, including the reconciliation month.",
-        "A17": "Net AP and Net AR add the signed due and paid amounts. Review flagged AP journal lines. Prior-year activity is footnoted.",
         "A29": ("Pending Items compares raw and adjusted 1621 principal through the report month. "
                 "Missing openings contribute $0.00."),
         "A31": "Reconciliation Dates", "A32": "Completed By:", "A33": "Completed Date:",
         "A34": "Reviewed By:", "A35": "Reviewed Date:",
     }
+    if period_view:
+        report_year, period, _ = fiscal_scope(month)
+        has_matching_year = report_year == activity.fiscal_year
+        sheet["A2"] = f"{period} — {month:%B %Y}"
+        if not has_matching_year:
+            sheet["H2"] = f"{period} (FY{report_year}) is outside uploaded {scope}."
+        elif period not in activity.periods:
+            sheet["H2"] = f"No uploaded activity for {period}."
+        else:
+            sheet["H2"] = f"Included period: {period}"
+        labels.update({
+            "A5": "Loan Balance", "F5": "AP", "K5": "AR",
+            "F6": f"{period}\nPayments", "G6": "Interest", "H6": "Late Charges",
+            "I6": "Total Due to\nFoundation", "K6": "Adjustments/\nReclass",
+            "L6": f"{period}\nLoan Activity (Net)", "M6": "Total Due From\nFoundation",
+            "A16": "Beginning Balance = FY opening + 1621 debits - credits dated before the reconciliation month.",
+            "A17": "Foundation balances include activity through the end of the reconciliation month.",
+        })
+        summary_merges = ("A5:D5", "F5:I5", "K5:M5")
+        summary_amount_columns = (4, 6, 7, 8, 9, 11, 12, 13)
+        summary_fills = (("A5:D5", "E2EFDA"), ("F5:I14", "D9D9D9"), ("K5:M14", "FCE4D6"))
+        summary_borders = ("A7:D13", "F7:I13", "K7:M13")
+        widths = {"E": 3, "F": 18, "G": 18, "H": 18, "I": 20, "J": 3, "K": 18, "L": 20, "M": 20}
+        last_column = "M"
+    else:
+        has_matching_year = True
+        sheet["A2"] = f"{scope} — All uploaded activity"
+        sheet["H2"] = "Included periods: " + ", ".join(activity.periods)
+        labels.update({
+            "N4": "AP", "Q4": "AR", "A5": "Loan Information", "J5": "Interest and Fees",
+            "N5": "Total Due to\nFoundation", "O5": "Total Paid to\nFoundation",
+            "P5": "Net AP", "Q5": "Total Due From\nFoundation", "R5": "Total Paid From\nFoundation", "S5": "Net AR",
+            "E6": "Adjustments/\nReclass", "F6": f"{scope}\nLoan Activity (Net)",
+            "G6": f"{scope}\nPayments", "H6": "Net Change\nin Principal",
+            "J6": "Interest", "K6": "Late Charges", "L6": "Total\nInterest and Fees",
+            "A16": "Beginning Balance = FY opening + all uploaded 1621 debits - credits, including the reconciliation month.",
+            "A17": "Net AP and Net AR add the signed due and paid amounts. Review flagged AP journal lines. Prior-year activity is footnoted.",
+        })
+        summary_merges = ("N4:P4", "Q4:S4", "A5:H5", "J5:L5", "N5:N6", "O5:O6",
+                          "P5:P6", "Q5:Q6", "R5:R6", "S5:S6")
+        summary_amount_columns = (4, 5, 6, 7, 8, 10, 11, 12, 14, 15, 16, 17, 18, 19)
+        summary_fills = (("A5:H5", "E2EFDA"), ("J5:L5", "DDEBF7"), ("N5:P14", "D9D9D9"), ("Q5:S14", "FCE4D6"))
+        summary_borders = ("A7:H13", "J7:L13")
+        widths = {"E": 18, "F": 18, "G": 18, "H": 18, "I": 3, "J": 18, "K": 18, "L": 18,
+                  "M": 3, "N": 20, "O": 20, "P": 18, "Q": 20, "R": 20, "S": 18}
+        last_column = "S"
     for cell, label in labels.items():
         sheet[cell] = label
-    for region in ("A1:S1", "A2:G2", "H2:S2", "A3:C3", "N4:P4", "Q4:S4", "A5:H5",
-                   "J5:L5", "N5:N6", "O5:O6", "P5:P6", "Q5:Q6", "R5:R6", "S5:S6", "A14:C14",
-                   "A16:S16", "A17:S17", "A18:L18", "G19:L19", "A27:C27", "A29:S29", "A31:D31"):
+    for region in (f"A1:{last_column}1", "A2:G2", f"H2:{last_column}2", "A3:C3", *summary_merges,
+                   "A14:C14", f"A16:{last_column}16", f"A17:{last_column}17", "A18:L18",
+                   "G19:L19", "A27:C27", f"A29:{last_column}29", "A31:D31"):
         sheet.merge_cells(region)
 
     for row, project in enumerate(RECON_LOAN_ORDER, 7):
         loan_sheet = f"'{LOANS[project]} - {project}'"
         totals = subtotal_rows[project]
+        detail = detail_rows[project]
         sheet.cell(row, 1, LOANS[project].upper())
         sheet.cell(row, 2, RECON_UNISA_ACCOUNTS[project])
         sheet.cell(row, 3, project)
-        # FY opening uses raw amounts, independent of edits to Adjusted Amount.
-        opening = f"{loan_sheet}!F7"
-        beginning = _raw_principal_balance(loan_sheet, detail_rows[project])
-        sheet.cell(row, 4, f'=IF({opening}="",0,{beginning})')
-        for column, section in ((5, "1621"), (10, "5909R"), (11, "8309R")):
-            sheet.cell(row, column, f"={loan_sheet}!H{totals[section]}")
-        payments = _adjusted_principal(loan_sheet, detail_rows[project]["payment"], "payment")
-        loan_activity = _adjusted_principal(loan_sheet, detail_rows[project]["record_ar"], "record_ar")
-        sheet.cell(row, 6, f"={loan_activity}")
-        sheet.cell(row, 7, f"={payments}")
-        # All three columns already carry the confirmed Adjusted Amount signs.
-        sheet.cell(row, 8, f"=SUM(E{row}:G{row})")
-        sheet.cell(row, 12, f"=SUM(J{row}:K{row})")
-        due, paid = _foundation_payable_formulas(loan_sheet, totals)
-        sheet.cell(row, 14, due)
-        sheet.cell(row, 15, paid)
-        first_ar, last_ar = detail_rows[project]["1382"]
-        for column, direction in ((17, "Debit"), (18, "Credit")):
-            if last_ar < first_ar:
-                sheet.cell(row, column, 0)
-                continue
-            amounts = f"{loan_sheet}!H{first_ar}:H{last_ar}"
-            directions = f"{loan_sheet}!G{first_ar}:G{last_ar}"
-            sheet.cell(row, column, f'=ROUND(-SUMIFS({amounts},{directions},"{direction}"),2)')
         pending = row + 13
         sheet.merge_cells(f"G{pending}:L{pending}")
         sheet.cell(pending, 1, f"=A{row}")
         sheet.cell(pending, 2, f'=IF(B{row}="","",B{row})')
         sheet.cell(pending, 3, f"=C{row}")
+        if not has_matching_year:
+            # An opening balance from another FY cannot support this period.
+            continue
+        # Beginning balance uses raw amounts, independent of edits to Adjusted Amount.
+        opening = f"{loan_sheet}!F7"
+        beginning = _raw_principal_balance(loan_sheet, detail, before=REPORT_MONTH_START if period_view else "")
+        sheet.cell(row, 4, f'=IF({opening}="",0,{beginning})')
+        due, paid = _foundation_payable_formulas(loan_sheet, totals, detail, through_month=period_view)
+        if period_view:
+            for column, section in ((6, "payment"), (7, "5909R"), (8, "8309R"), (11, "1621"), (12, "record_ar")):
+                amount = _adjusted_period_activity(loan_sheet, detail[section], month_only=True,
+                                                   label=PRINCIPAL_LABEL_CRITERIA.get(section, ""))
+                sheet.cell(row, column, f"={amount}" if amount != "0" else 0)
+            sheet.cell(row, 9, due)
+            expected = _raw_principal_balance(loan_sheet, detail, before=NEXT_REPORT_MONTH)
+            adjusted_activity = ",".join(
+                _adjusted_period_activity(loan_sheet, detail[section], label=PRINCIPAL_LABEL_CRITERIA.get(section, ""))
+                for section in PRINCIPAL_SECTIONS
+            )
+            receivable_columns = ((13, "Debit"),)
+        else:
+            for column, section in ((5, "1621"), (10, "5909R"), (11, "8309R")):
+                sheet.cell(row, column, f"={loan_sheet}!H{totals[section]}")
+            payments = _adjusted_principal(loan_sheet, detail["payment"], "payment")
+            loan_activity = _adjusted_principal(loan_sheet, detail["record_ar"], "record_ar")
+            sheet.cell(row, 6, f"={loan_activity}")
+            sheet.cell(row, 7, f"={payments}")
+            # All three columns already carry the confirmed Adjusted Amount signs.
+            sheet.cell(row, 8, f"=SUM(E{row}:G{row})")
+            sheet.cell(row, 12, f"=SUM(J{row}:K{row})")
+            sheet.cell(row, 14, due)
+            sheet.cell(row, 15, paid)
+            expected = beginning
+            adjusted_activity = f"{payments},{loan_activity},{loan_sheet}!H{totals['1621']}"
+            receivable_columns = ((17, "Debit"), (18, "Credit"))
+        first_ar, last_ar = detail["1382"]
+        for column, direction in receivable_columns:
+            if last_ar < first_ar:
+                sheet.cell(row, column, 0)
+                continue
+            amounts = f"{loan_sheet}!H{first_ar}:H{last_ar}"
+            directions = f"{loan_sheet}!G{first_ar}:G{last_ar}"
+            cutoff = _date_filter(loan_sheet, first_ar, last_ar, NEXT_REPORT_MONTH) if period_view else ""
+            sheet.cell(row, column, f'=ROUND(-SUMIFS({amounts},{directions},"{direction}"{cutoff}),2)')
         adjusted_opening = f"{loan_sheet}!H7"
-        adjusted_activity = f"{payments},{loan_activity},{loan_sheet}!H{totals['1621']}"
-        sheet.cell(pending, 4, f'=IF({opening}="",0,ROUND({beginning},2))')
+        sheet.cell(pending, 4, f'=IF({opening}="",0,ROUND({expected},2))')
         sheet.cell(pending, 5, f'=IF({adjusted_opening}="",0,ROUND(-SUM({adjusted_opening},{adjusted_activity}),2))')
         sheet.cell(pending, 6, f'=ROUND(D{pending}-E{pending},2)')
 
-    for column in (4, 5, 6, 7, 8, 10, 11, 12, 17, 18):
-        letter = get_column_letter(column)
-        sheet.cell(14, column, f"=SUM({letter}7:{letter}13)")
-    for column in ("N", "O"):
-        cells = f"{column}7:{column}13"
-        sheet[f"{column}14"] = f'=IF(COUNT({cells})=ROWS({cells}),SUM({cells}),"Review")'
-    for row in range(7, 15):
-        ap = f"N{row}:O{row}"
-        sheet[f"P{row}"] = f'=IF(COUNT({ap})=2,ROUND(SUM({ap}),2),"Review")'
-        sheet[f"S{row}"] = f"=ROUND(SUM(Q{row}:R{row}),2)"
-    sheet["D27"] = "=SUM(D20:D26)"
-    sheet["E27"] = "=SUM(E20:E26)"
-    sheet["F27"] = "=ROUND(D27-E27,2)"
+    if has_matching_year:
+        numeric_totals = (4, 6, 7, 8, 11, 12, 13) if period_view else (4, 5, 6, 7, 8, 10, 11, 12, 17, 18)
+        for column in numeric_totals:
+            letter = get_column_letter(column)
+            sheet.cell(14, column, f"=SUM({letter}7:{letter}13)")
+        for column in (("I",) if period_view else ("N", "O")):
+            cells = f"{column}7:{column}13"
+            sheet[f"{column}14"] = f'=IF(COUNT({cells})=ROWS({cells}),SUM({cells}),"Review")'
+        sheet["D27"] = "=SUM(D20:D26)"
+        sheet["E27"] = "=SUM(E20:E26)"
+        sheet["F27"] = "=ROUND(D27-E27,2)"
+    if not period_view:
+        for row in range(7, 15):
+            ap = f"N{row}:O{row}"
+            sheet[f"P{row}"] = f'=IF(COUNT({ap})=2,ROUND(SUM({ap}),2),"Review")'
+            sheet[f"S{row}"] = f"=ROUND(SUM(Q{row}:R{row}),2)"
     for row in range(32, 36):
         sheet.merge_cells(f"A{row}:B{row}")
         sheet.merge_cells(f"C{row}:D{row}")
@@ -314,11 +408,8 @@ def _current_recon_sheet(
         for cell in row:
             cell.alignment = Alignment(vertical="center", wrap_text=True)
         sheet.row_dimensions[row[0].row].height = 27
-    for column, width in {"A": 17, "B": 9, "C": 13, "D": 18, "E": 18, "F": 18,
-                          "G": 18, "H": 18, "I": 3, "J": 18, "K": 18, "L": 18,
-                          "M": 3, "N": 20, "O": 20, "P": 18, "Q": 20, "R": 20, "S": 18}.items():
+    for column, width in {"A": 17, "B": 9, "C": 13, "D": 18, **widths}.items():
         sheet.column_dimensions[column].width = width
-    summary_amount_columns = (4, 5, 6, 7, 8, 10, 11, 12, 14, 15, 16, 17, 18, 19)
     for first, last, columns in ((7, 14, summary_amount_columns),
                                  (20, 27, (4, 5, 6))):
         for row in range(first, last + 1):
@@ -327,9 +418,7 @@ def _current_recon_sheet(
                 sheet.cell(row, column).alignment = Alignment(horizontal="right", vertical="center")
     for row in range(20, 28):
         sheet.cell(row, 6).number_format = VARIANCE_FORMAT
-    for region, color in (("A5:H5", "E2EFDA"), ("J5:L5", "DDEBF7"),
-                          ("N5:P14", "D9D9D9"), ("Q5:S14", "FCE4D6"),
-                          ("A18:L18", "FFF2CC"), ("A31:D31", "FFF2CC")):
+    for region, color in (*summary_fills, ("A18:L18", "FFF2CC"), ("A31:D31", "FFF2CC")):
         for row in sheet[region]:
             for cell in row:
                 cell.fill = PatternFill("solid", fgColor=color)
@@ -338,8 +427,8 @@ def _current_recon_sheet(
             if cell.value is not None:
                 cell.font = Font(name="Aptos", size=12, bold=True)
                 cell.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
-    for column in ("N", "Q"):
-        sheet[f"{column}4"].alignment = Alignment(horizontal="center", vertical="center")
+    for cell in (("H2",) if period_view else ("N4", "Q4")):
+        sheet[cell].alignment = Alignment(horizontal="center", vertical="center", wrap_text=period_view)
     for row_number, columns in ((14, (1, *summary_amount_columns)),
                                 (27, (1, 4, 5, 6))):
         for column in columns:
@@ -350,7 +439,7 @@ def _current_recon_sheet(
         for row in sheet[region]:
             for cell in row:
                 cell.fill = PatternFill("solid", fgColor="FFF2CC")
-    for region in ("D20:F26", "A7:H13", "J7:L13"):
+    for region in ("D20:F26", *summary_borders):
         for row in sheet[region]:
             for cell in row:
                 cell.border = Border(bottom=Side(style="hair", color="BFBFBF"))
@@ -362,7 +451,7 @@ def _current_recon_sheet(
     sheet.row_dimensions[2].height = max(30, 18 * ceil(len(sheet["H2"].value) / 75))
     sheet.row_dimensions[6].height = 64
     sheet.row_dimensions[19].height = 48
-    sheet.print_area = "A1:S35"
+    sheet.print_area = f"A1:{last_column}35"
     sheet.sheet_properties.pageSetUpPr.fitToPage = True
     sheet.page_setup.orientation = "landscape"
     sheet.page_setup.paperSize = sheet.PAPERSIZE_A3
@@ -505,10 +594,15 @@ def build_workbook(
     activity: LoanActivity, balances: OpeningBalances, *, app_version: str,
     cancellation: CancellationToken | None = None,
 ) -> Workbook:
+    run_date = date.today()
+    month_start = run_date.replace(day=1)
+    previous_month_end = month_start - timedelta(days=1)
+    period_month = previous_month_end.replace(day=1) if run_date.day <= 10 else month_start
     book = Workbook()
     payable = book.active
     payable.title = PAYABLE_SHEET_NAME
     receivable = book.create_sheet(RECEIVABLE_SHEET_NAME)
+    period = book.create_sheet("Current Period Activity")
     current = book.create_sheet("Current FY Recon")
     book.properties.title = "CSMF Loans — R1"
     book.properties.description = f"Mines Bursar Automation {app_version}; source-value review, not a completed reconciliation."
@@ -586,8 +680,7 @@ def build_workbook(
                 group_total = _append(sheet, [group_label])
                 sheet.cell(group_total, 8, f"=ROUND(SUM({terms}),2)")
                 group_totals[group_total] = fill
-            if section != "1382":
-                _append(sheet, [])
+            _append(sheet, [])
         loan_total = _append(sheet, ["Loan Total"])
         # Reference subtotals only so detail rows are not counted a second time.
         sheet.cell(loan_total, 8, f"=SUM({','.join(f'H{number}' for number in totals)})")
@@ -599,7 +692,7 @@ def build_workbook(
             if not account_rows:
                 continue
             if not footnote_headings:
-                headings.append(_append(sheet, ["Footnotes"]))
+                headings.append(_append(sheet, ["Prior FY Loan Activity"]))
             else:
                 _append(sheet, [])
             footnote_headings.append(_append(sheet, [caption]))
@@ -634,12 +727,15 @@ def build_workbook(
             sheet.merge_cells(start_row=heading, start_column=1, end_row=heading, end_column=8)
             style_header_row(sheet, row_number=heading)
             cell = sheet.cell(heading, 1)
+            cell.alignment = Alignment(horizontal="left", vertical="center")
             color = LOAN_HEADING_COLORS.get(cell.value)
             if color:
                 cell.fill = PatternFill("solid", fgColor=color)
         for footnote_heading in footnote_headings:
             sheet.merge_cells(start_row=footnote_heading, start_column=1, end_row=footnote_heading, end_column=8)
-            sheet.cell(footnote_heading, 1).font = Font(name="Aptos", size=12, italic=True, color="595959")
+            cell = sheet.cell(footnote_heading, 1)
+            cell.font = Font(name="Aptos", size=12, italic=True, color="595959")
+            cell.alignment = Alignment(horizontal="left", vertical="top", wrap_text=True)
             sheet.row_dimensions[footnote_heading].height = 28
         sheet.row_dimensions[1].height = 32
         for cell in sheet[4]:
@@ -654,8 +750,9 @@ def build_workbook(
         sheet.page_setup.fitToHeight = 0
     if cancellation:
         cancellation.check()
+    _current_recon_sheet(period, activity, subtotal_rows, detail_rows, period_month=period_month)
     _current_recon_sheet(current, activity, subtotal_rows, detail_rows)
-    memo_month = (date.today().replace(day=1) - timedelta(days=1)).strftime("%b")
+    memo_month = previous_month_end.strftime("%b")
     _payable_draft_sheet(payable, payable_drafts, memo_month)
     _receivable_draft_sheet(receivable, receivable_drafts, memo_month)
     _journal_lines_sheet(book, activity.source)

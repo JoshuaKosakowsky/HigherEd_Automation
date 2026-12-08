@@ -418,11 +418,14 @@ As of 0.30.36, **Save CSMF workbook as** defaults to the current fiscal period
 in shared OneDrive under `GRP-Bursar Office - General\Y-Brswork\External Partners\CSM Foundation`.
 A November 2026 run uses `FY27\P05 - November 2026`. A confirmed run creates
 missing fiscal folders under the synced CSM Foundation folder.
-As of 0.30.31, the workbook opens on **CSMF Payable**, followed by
-**CSMF Receivable**, **Current FY Recon**, and the seven loan tabs. **Journal
+The workbook opens on **CSMF Payable**, followed by **CSMF Receivable**,
+**Current Period Activity**, **Current FY Recon**, and the seven loan tabs. **Journal
 Lines** shows the GA columns and import status with text wrapping turned off.
 **Opening Balances** is the final tab and captures each project's Trial Balance
 amount and provenance. The FY view summarizes all uploaded activity.
+Current Period Activity uses the previous month for runs on days 1–10 and the
+current month on day 11 or later. Foundation balances and Pending Items on
+that tab use FY activity through the end of the displayed month.
 As of 0.30.5, 1621 SIS debits are Loan Disbursements and SIS credits are Loan
 Reversals. Sources containing Journal are Payments; other 1621 sources remain
 unclassified. As of 0.30.8, Adjusted Amount reverses every debit's sign across

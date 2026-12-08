@@ -89,7 +89,7 @@ def _defer_runner(service: str, function: str) -> WorkflowRunner:
 WORKFLOWS: tuple[WorkflowDefinition, ...] = (
     WorkflowDefinition(
         workflow_id="csmf_loans", name="CSMF Loans — R1",
-        description="Build Foundation payable and receivable journal drafts, loan activity worksheets, and Current FY Recon for all uploaded FY activity.",
+        description="Build Foundation journal drafts, loan worksheets, Current Period Activity, and Current FY Recon.",
         category="Accounts Receivable", cancellable=True,
         runner=_defer_runner("csmf_loans", "run_csmf_loans"),
         parameters=(
