@@ -1,5 +1,44 @@
 # Student account holds and delinquency reports
 
+## Current-term students with an account balance
+
+[`current_term_account_balances.sql`](current_term_account_balances.sql) returns
+one row per student actively registered in the current Mines term with a
+positive net Banner account balance. All hold statuses are eligible, including
+students with a `CO` collections hold.
+
+- The database's current date selects Spring (`10`) through May 15, Summer
+  (`55`) May 16 through July 15, and Fall (`80`) July 16 through December 31,
+  using the calendar year in the term code. These are the
+  [Mines Banner term rules](../../../config/institutions/mines/banner_terms.json).
+- Active registration means at least one `SFRSTCR` course in that term whose
+  status has `STVRSTS_INCL_SECT_ENRL = Y`. Multiple qualifying courses still
+  produce one account row, and zero-credit courses count when Banner includes
+  them in section enrollment. This follows the registration rule from the
+  [prior-term nonpayment review](https://github.com/JoshuaKosakowsky/HigherEd_Automation/pull/48).
+- `Account Balance` adds posted charges and subtracts posted payments/credits
+  using `TBRACCD_AMOUNT` and `TBBDETC_TYPE_IND` across all Banner activity,
+  including older and future terms. Signed reversals retain their signs.
+  Only balances greater than zero after rounding to cents qualify. A missing
+  amount or a missing, unknown, or duplicate detail-code classification
+  prevents qualification because the net balance cannot be established.
+- The result shows CWID, first and last name, registration term, and account
+  balance, sorted by largest balance first. Identity fields are blank if a
+  unique current `SPRIDEN` identity with a CWID cannot be found.
+
+| Synthetic case | Result |
+| --- | --- |
+| Current Fall registration, $600 prior-term charge, $200 payment in another term, active CO hold | Included with a $400 account balance |
+| Current Fall registration, $100 charge and $100 credit across terms | Excluded because the net balance is zero |
+| Fall waitlist only or Spring registration only, $200 account balance | Excluded because there is no active Fall registration |
+
+Run the SQL as a native Banner Insights question with no parameters. The app's
+**Connections → Holds — Current-term students with an account balance** uses
+the same SQL. It checks the report row numbers and count while fetching pages,
+then removes those two technical columns from the Excel export. For first use,
+run [`validate_hold_schema.sql`](validate_hold_schema.sql) and compare sample
+registrations and balances with Banner, including a student with a CO hold.
+
 ## Prior-term nonpayment review
 
 From **0.33.0**, [`prior_term_nonpayment.sql`](prior_term_nonpayment.sql) returns

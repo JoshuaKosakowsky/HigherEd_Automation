@@ -268,6 +268,13 @@ QUERIES: tuple[InsightsQuery, ...] = (
         "Current and previous term sponsor/student account summary; reconcile before operational use.",
     ),
     InsightsQuery(
+        "current_term_account_balances", "Holds", "Current-term students with an account balance",
+        "AR/holds/current_term_account_balances.sql",
+        "Students actively registered in the current Mines term with a positive net balance "
+        "across all terms. Includes accounts with CO and other holds.",
+        administrator_only=True, result_count_column=ROW_COUNT, paged_report=True,
+    ),
+    InsightsQuery(
         "deliquent_student_accounts", "Holds", "Delinquent student accounts",
         "AR/holds/deliquent_student_accounts.sql",
         "Balances and contacts for delinquency outreach review. Excludes any CO hold; "
