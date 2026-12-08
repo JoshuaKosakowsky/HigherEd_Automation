@@ -142,7 +142,7 @@ Rows 1–6 contain the report and column headers and stay visible when scrolling
 down. All columns scroll horizontally. Row 7 is the FY opening balance,
 row 8 its subtotal, and row 9 is blank. The group and section headings are
 left-aligned. See the
-[December 8 layout request in issue #44](https://github.com/JoshuaKosakowsky/HigherEd_Automation/issues/44#issuecomment-7528783195).
+[December 8 layout request in issue #44](https://github.com/JoshuaKosakowsky/HigherEd_Automation/issues/44#issuecomment-7529203834).
 
 - **Current FY Loan Activity** groups **Principal**, **Interest**, **Late Fees**,
   and **Loan Disbursements/Reversals**, in that order. Principal interleaves
@@ -202,8 +202,10 @@ selects December 2026 (FY2027 P06), and January 5, 2027 selects December 2026.
 - **Loan Balance** adds raw 1621 debits minus credits before the selected month
   to the FY opening balance. An October SIS debit of 100 against a FY opening
   of 1,000 makes the November beginning balance 1,100.
-- **AP** shows period payments, 5909R interest, 8309R late charges, and
-  cumulative Total Due to Foundation through month-end.
+- **AP** shows period payments, 5909R interest and 8309R late charges.
+  **Total Due to Foundation** adds those three displayed amounts for each
+  loan. For example, November payments of 20, interest of 9 and late charges
+  of 4 produce a total of 33 even when October also had interest.
 - **AR** shows period 1621 adjustments/reclass and SIS loan activity, plus
   cumulative Total Due From Foundation from regular 1382 debits through
   month-end. A December 1 posting is outside all three November calculations.

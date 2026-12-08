@@ -189,26 +189,20 @@ def _adjusted_period_activity(
     return f"SUMIFS({amounts}{filter_by_label}{dates})"
 
 
-def _foundation_payable_formulas(
-    loan_sheet: str, totals: dict[str, int], detail_rows: dict[str, tuple[int, int]], *,
-    through_month: bool = False,
-) -> tuple[str, str]:
+def _foundation_payable_formulas(loan_sheet: str, totals: dict[str, int]) -> tuple[str, str]:
     end = totals["loan"] - 1
     amounts = f"{loan_sheet}!H10:H{end}"
     labels = f"{loan_sheet}!A10:A{end}"
-    cutoff = _date_filter(loan_sheet, 10, end, NEXT_REPORT_MONTH) if through_month else ""
 
     def sum_labeled(label: str) -> str:
-        return f'SUMIFS({amounts},{labels},"{label}"{cutoff})'
+        return f'SUMIFS({amounts},{labels},"{label}")'
 
     # Payment Total and Interest on loans Total each include the transfer debit.
     due = [sum_labeled(AP_DUE_LABEL)]
-    for section in ("payment", "5909R"):
-        due.append(_adjusted_period_activity(loan_sheet, detail_rows[section]) if through_month
-                   else f"{loan_sheet}!H{totals[section]}")
+    due.extend(f"{loan_sheet}!H{totals[section]}" for section in ("payment", "5909R"))
     paid = ",".join(sum_labeled(label) for label in
                     (RECORD_AP_LABEL, AP_PAID_PREFIX + "5909R", AP_PAID_PREFIX + "8309R"))
-    review = "+".join(f'COUNTIFS({labels},"{AP_REVIEW_PREFIX}{account}"{cutoff})'
+    review = "+".join(f'COUNTIFS({labels},"{AP_REVIEW_PREFIX}{account}")'
                       for account in ("2402", *AP_PAID_ACCOUNTS))
     return (
         f'=IF({review}>0,"Review",ROUND(SUM({",".join(due)}),2))',
@@ -283,7 +277,8 @@ def _current_recon_sheet(
             "I6": "Total Due to\nFoundation", "K6": "Adjustments/\nReclass",
             "L6": f"{period}\nLoan Activity (Net)", "M6": "Total Due From\nFoundation",
             "A16": "Beginning Balance = FY opening + 1621 debits - credits dated before the reconciliation month.",
-            "A17": "Foundation balances include activity through the end of the reconciliation month.",
+            "A17": ("Total Due to Foundation adds the month's Payments, Interest, and Late Charges. "
+                    "Total Due From Foundation includes FY activity through month-end."),
         })
         summary_merges = ("A5:D5", "F5:I5", "K5:M5")
         summary_amount_columns = (4, 6, 7, 8, 9, 11, 12, 13)
@@ -339,13 +334,12 @@ def _current_recon_sheet(
         opening = f"{loan_sheet}!F7"
         beginning = _raw_principal_balance(loan_sheet, detail, before=REPORT_MONTH_START if period_view else "")
         sheet.cell(row, 4, f'=IF({opening}="",0,{beginning})')
-        due, paid = _foundation_payable_formulas(loan_sheet, totals, detail, through_month=period_view)
         if period_view:
             for column, section in ((6, "payment"), (7, "5909R"), (8, "8309R"), (11, "1621"), (12, "record_ar")):
                 amount = _adjusted_period_activity(loan_sheet, detail[section], month_only=True,
                                                    label=PRINCIPAL_LABEL_CRITERIA.get(section, ""))
                 sheet.cell(row, column, f"={amount}" if amount != "0" else 0)
-            sheet.cell(row, 9, due)
+            sheet.cell(row, 9, f"=ROUND(SUM(F{row}:H{row}),2)")
             expected = _raw_principal_balance(loan_sheet, detail, before=NEXT_REPORT_MONTH)
             adjusted_activity = ",".join(
                 _adjusted_period_activity(loan_sheet, detail[section], label=PRINCIPAL_LABEL_CRITERIA.get(section, ""))
@@ -362,6 +356,7 @@ def _current_recon_sheet(
             # All three columns already carry the confirmed Adjusted Amount signs.
             sheet.cell(row, 8, f"=SUM(E{row}:G{row})")
             sheet.cell(row, 12, f"=SUM(J{row}:K{row})")
+            due, paid = _foundation_payable_formulas(loan_sheet, totals)
             sheet.cell(row, 14, due)
             sheet.cell(row, 15, paid)
             expected = beginning
@@ -382,17 +377,17 @@ def _current_recon_sheet(
         sheet.cell(pending, 6, f'=ROUND(D{pending}-E{pending},2)')
 
     if has_matching_year:
-        numeric_totals = (4, 6, 7, 8, 11, 12, 13) if period_view else (4, 5, 6, 7, 8, 10, 11, 12, 17, 18)
+        numeric_totals = summary_amount_columns if period_view else (4, 5, 6, 7, 8, 10, 11, 12, 17, 18)
         for column in numeric_totals:
             letter = get_column_letter(column)
             sheet.cell(14, column, f"=SUM({letter}7:{letter}13)")
-        for column in (("I",) if period_view else ("N", "O")):
-            cells = f"{column}7:{column}13"
-            sheet[f"{column}14"] = f'=IF(COUNT({cells})=ROWS({cells}),SUM({cells}),"Review")'
         sheet["D27"] = "=SUM(D20:D26)"
         sheet["E27"] = "=SUM(E20:E26)"
         sheet["F27"] = "=ROUND(D27-E27,2)"
     if not period_view:
+        for column in ("N", "O"):
+            cells = f"{column}7:{column}13"
+            sheet[f"{column}14"] = f'=IF(COUNT({cells})=ROWS({cells}),SUM({cells}),"Review")'
         for row in range(7, 15):
             ap = f"N{row}:O{row}"
             sheet[f"P{row}"] = f'=IF(COUNT({ap})=2,ROUND(SUM({ap}),2),"Review")'

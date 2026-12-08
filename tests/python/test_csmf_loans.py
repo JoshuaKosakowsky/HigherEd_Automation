@@ -752,7 +752,7 @@ class CsmfTests(unittest.TestCase):
         for cell in ("F7", "G7", "H7", "K7", "L7"):
             self.assertIn('">="&$D$3', sheet[cell].value)
             self.assertIn('"<"&EDATE($D$3,1)', sheet[cell].value)
-        for cell in ("I7", "M7", "D20", "E20"):
+        for cell in ("M7", "D20", "E20"):
             self.assertIn('"<"&EDATE($D$3,1)', sheet[cell].value)
             self.assertNotIn('">="&$D$3', sheet[cell].value)
         self.assertIn('"<"&$D$3', sheet["D7"].value)
@@ -760,9 +760,11 @@ class CsmfTests(unittest.TestCase):
         self.assertIn('"Payment"', sheet["F7"].value)
         self.assertIn('"<>Record AR - 2881"', sheet["L7"].value)
         self.assertIn('"Debit"', sheet["M7"].value)
-        self.assertEqual(sheet["I14"].value, '=IF(COUNT(I7:I13)=ROWS(I7:I13),SUM(I7:I13),"Review")')
+        for row in range(7, 14):
+            self.assertEqual(sheet[f"I{row}"].value, f"=ROUND(SUM(F{row}:H{row}),2)")
+        self.assertEqual(sheet["I14"].value, "=SUM(I7:I13)")
         self.assertEqual(sheet["F20"].value, "=ROUND(D20-E20,2)")
-        self.assertEqual(sheet["A17"].value, "Foundation balances include activity through the end of the reconciliation month.")
+        self.assertIn("adds the month's Payments, Interest, and Late Charges", sheet["A17"].value)
         self.assertNotIn("EDATE", book["Current FY Recon"]["N7"].value)
 
     def test_current_fy_recon_links_dynamic_subtotals_for_all_uploaded_periods(self):
