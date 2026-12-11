@@ -50,7 +50,7 @@ CURRENT POLICY
   ownership is preserved; delivery descriptions use available amounts. Missing
   or future payment dates require review. The workbook separates reserved funds.
 - RH is an account-level hold and overrides every student/parent delivery and
-  workbook review route. Other review reasons remain visible for later handling.
+  workbook review route. This report retains other reasons for later handling.
 - Student checks use current SPRADDR records in PR/TX/MA/PA/BI order, newest
   sequence within each type. Prefer the first domestic address; a later type
   flags UPDATE WORKDAY, and no domestic address flags Withhold check refund.
@@ -313,10 +313,7 @@ screening_transactions AS MATERIALIZED (
         t.tbraccd_balance AS raw_transaction_balance,
         CAST(t.tbraccd_effective_date AS date) AS effective_date,
         t.tbraccd_activity_date AS activity_date,
-        CAST(t.tbraccd_feed_date AS date) AS feed_date,
-        -- The attachment lookup uses Banner's exact stored term and detail codes.
-        CASE WHEN t.tbraccd_detail_code IN ('TPPY', 'Z0LE', 'C529')
-            THEN t.tbraccd_term_code END AS sponsor_activity_term
+        CAST(t.tbraccd_feed_date AS date) AS feed_date
     FROM report_scope_pidms v
     JOIN taismgr.tbraccd t ON t.tbraccd_pidm = v.pidm
     LEFT JOIN taismgr.tbbdetc d ON d.tbbdetc_detail_code = t.tbraccd_detail_code
@@ -1287,7 +1284,9 @@ balance_source_summary AS MATERIALIZED (
                 ' / remaining ', TO_CHAR(r.source_credit_amount, 'FM999999990.00')
             ),
             ' | ' ORDER BY r.payment_sequence
-        ) AS balance_sources
+        ) AS balance_sources,
+        (ARRAY_AGG(r.detail_code ORDER BY r.tran_number DESC, r.payment_sequence)
+            FILTER (WHERE r.tran_number IS NOT NULL))[1] AS latest_dc_source
     FROM selected_balance_sources r
     GROUP BY r.pidm
 ),
@@ -1577,6 +1576,7 @@ joined AS (
         b.full_account_balance,
         ft.total_refund_amount,
         bs.balance_sources,
+        bs.latest_dc_source,
         COALESCE(bs.balance_source_group_count, 0) AS balance_source_group_count,
         COALESCE(bs.balance_source_credit_total, 0) AS balance_source_credit_total,
         COALESCE(bs.unused_fdpl_amount, 0) AS unused_fdpl_amount,
@@ -1949,7 +1949,7 @@ third_party_accounts AS (
 ),
 sponsor_transactions AS MATERIALIZED (
     SELECT t.pidm, t.term_code, t.detail_code, t.raw_amount, t.amount_missing_ind,
-        t.feed_date, t.sponsor_activity_term
+        t.feed_date
     FROM screening_transactions t
     INNER JOIN third_party_accounts a ON a.pidm = t.pidm
     WHERE t.detail_code IN ('TPPY', 'Z0LE', 'C529')
@@ -1974,25 +1974,17 @@ third_party_activity AS (
     LEFT JOIN sponsor_transactions t ON t.pidm = a.pidm
     GROUP BY a.pidm, p.calendar_term
 ),
-/* Match refund_context_extract.sql attachment scope and keep lists aligned.
-   Aggregate before joining the final account report to preserve refund amounts. */
-sponsor_terms AS (
-    SELECT a.pidm, p.calendar_term AS term_code
-    FROM third_party_accounts a CROSS JOIN params p
-    UNION
-    SELECT pidm, sponsor_activity_term
-    FROM sponsor_transactions
-    WHERE sponsor_activity_term IS NOT NULL
-),
+/* Keep selected-term sponsor and contract lists aligned without multiplying refunds. */
 sponsor_attachments AS (
     SELECT DISTINCT s.pidm, cs.tbbcstu_contract_pidm AS sponsor_pidm,
         NULLIF(TRIM(CONCAT_WS(' ', i.spriden_last_name, i.spriden_first_name)), '') AS sponsor_name,
         NULLIF(TRIM(i.spriden_id), '') AS sponsor_id,
         NULLIF(TRIM(CAST(cs.tbbcstu_contract_number AS text)), '') AS contract_number
-    FROM sponsor_terms s
+    FROM third_party_accounts s
+    CROSS JOIN params p
     INNER JOIN taismgr.tbbcstu cs
         ON cs.tbbcstu_stu_pidm = s.pidm
-       AND cs.tbbcstu_term_code = s.term_code
+       AND cs.tbbcstu_term_code = p.target_term
     LEFT JOIN saturn.spriden i
         ON i.spriden_pidm = cs.tbbcstu_contract_pidm
        AND i.spriden_change_ind IS NULL
@@ -2041,6 +2033,7 @@ SELECT
     f.student_address_nation,
     f.student_check_address_flag,
     f.balance_sources,
+    f.latest_dc_source,
     f.plus_to_student_status,
     p.target_term AS parent_plus_target_term,
     CASE WHEN f.proposed_student_refund_amount IS NULL

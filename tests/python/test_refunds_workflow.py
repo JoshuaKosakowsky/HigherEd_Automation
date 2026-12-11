@@ -48,7 +48,7 @@ CONTEXT_COLUMNS = [
     "raw_delinquency_code", "raw_refund_account_ind", "account_control_activity_date",
     "active_ed_row_count", "ed_activity_date", "plus_auth_row_ind", "plus_auth_aidy_code",
     "plus_to_student", "plus_auth_activity_date",
-    "sponsor_names", "sponsor_ids", "contract_numbers",
+    "sponsor_names", "sponsor_ids", "contract_numbers", "sponsor_attachment_term",
     "student_address_type", "student_address_line1", "student_address_line2",
     "student_address_line3", "student_address_city", "student_address_state",
     "student_address_zip", "student_address_nation", "student_address_review",
@@ -126,7 +126,7 @@ class RefundAllocationTests(unittest.TestCase):
                 "2099-08-31", 1 if active_ed else 0,
                 "2099-08-31" if active_ed else None, 0, None, None, None,
             ])
-        context_rows = [row + [None, None, None, "PR", "1 Synthetic Road", None, None,
+        context_rows = [row + [None, None, None, target_term, "PR", "1 Synthetic Road", None, None,
                                "Golden", "CO", "80401", "US", None] for row in context_rows]
         context_frame = pd.DataFrame(context_rows, columns=CONTEXT_COLUMNS)
         for key, value in (sponsor_context or {}).items():
@@ -370,9 +370,9 @@ class RefundAllocationTests(unittest.TestCase):
                     workbook = load_workbook(output)
                     ws = workbook[sheet]
                     headers = [cell.value for cell in ws[1]]
-                    flag = ws.cell(2, headers.index("Title IV Refund Leaves Balance Due") + 1).value
+                    flag = ws.cell(2, headers.index("Title IV Over Refunds") + 1).value
                     self.assertEqual(flag, "Yes")
-                    self.assertEqual(ws.cell(2, headers.index("Detail_Code_Refund_Amt") + 1).value, 200)
+                    self.assertEqual(ws.cell(2, headers.index("Refundable Amount") + 1).value, 200)
                     workbook.close()
 
     def test_800_and_000_share_order_but_preserve_payment_identity(self) -> None:
@@ -651,7 +651,7 @@ class RefundAllocationTests(unittest.TestCase):
                     output = export_refund_report(pd.DataFrame([row]), Path(directory) / "review.xlsx")
                     sheets = pd.read_excel(output, sheet_name=None)
                     self.assertEqual([name for name, frame in sheets.items() if not frame.empty], [sheet])
-                    self.assertEqual(sheets[sheet].Detail_Code_Refund_Amt.sum(), 100)
+                    self.assertEqual(sheets[sheet]["Refundable Amount"].sum(), 100)
 
     def test_reallocated_plus_preserves_authorization_and_hold_checks(self) -> None:
         for authorizations, reason in (
@@ -688,7 +688,7 @@ class RefundAllocationTests(unittest.TestCase):
         with TemporaryDirectory() as directory:
             output = export_refund_report(pd.DataFrame([row]), Path(directory) / "review.xlsx")
             sheets = pd.read_excel(output, sheet_name=None)
-            self.assertEqual(sheets["Manual Reviews"].Detail_Code_Refund_Amt.sum(), 200)
+            self.assertEqual(sheets["Manual Reviews"]["Refundable Amount"].sum(), 200)
             self.assertTrue(sheets["Direct Deposit"].empty)
             self.assertTrue(sheets["Refund to Parent"].empty)
 
@@ -980,9 +980,9 @@ class RefundAllocationTests(unittest.TestCase):
             export_refund_report(pd.DataFrame([row]), output)
             sheets = pd.read_excel(output, sheet_name=None)
             sheets = {name: sheet.rename(columns={
-                "CWID": "cwid", "Detail_Code_Refund_Amt": "tab_refund_amount",
-                "Detail_Code_Note": "tab_review_note", "Detail_Code_Delivery": "tab_delivery",
-                "Total_Owed_to_Student": "total_refund_amount",
+                "CWID": "cwid", "Refundable Amount": "tab_refund_amount",
+                "Refund Note": "tab_review_note",
+                "Total Owed (Calculated)": "total_refund_amount",
             }) for name, sheet in sheets.items()}
             expected = {"ACH or CC Refunds": 110, "Payment Clearing": 65, "ACH Reviews": 40,
                         "Direct Deposit": 65, "Refund to Parent": 70}
@@ -990,8 +990,28 @@ class RefundAllocationTests(unittest.TestCase):
                               if not frame.empty}, expected)
             self.assertEqual(pd.Timestamp(sheets["Payment Clearing"].iloc[0]["Next Clearing Date"]),
                              pd.Timestamp("2099-09-15"))
-            for code in ("CRAM", "CRDS", "CRMC", "CRVC"):
-                self.assertIn(f"{code} (Transact) 10.00", sheets["ACH or CC Refunds"].iloc[0].tab_delivery)
+            card = sheets["ACH or CC Refunds"].iloc[0]
+            self.assertEqual(card["Primary Refund"], "Student: AFRD (Transact) $70.00")
+            self.assertEqual(card["Secondary Refund"], "Student: CRAM (Transact) $10.00")
+            for code in ("CRDS", "CRMC", "CRVC"):
+                self.assertIn(f"{code} (Transact) $10.00", card["Refund Overflow"])
+            self.assertIn("Parent: RFDP $70.00", card["Refund Overflow"])
+
+    def test_latest_source_uses_highest_number_with_refundable_credit(self) -> None:
+        row = self.report([
+            Transaction("LOWR", "P", "888", 50, -50, tran_number=10),
+            Transaction("LTST", "P", "777", 40, -40, term="209955", tran_number=90),
+            Transaction("USED", "P", "899", 25, tran_number=100),
+            Transaction("CHRG", "C", "899", 25, tran_number=110),
+        ])
+        self.assertEqual(row["latest_dc_source"], "LTST")
+        self.assertIn("LOWR", row["balance_sources"])
+        self.assertNotIn("USED", row["balance_sources"])
+
+    def test_sponsor_context_from_a_different_target_term_is_rejected(self) -> None:
+        with self.assertRaisesRegex(ValueError, "sponsor attachments are from a different term"):
+            self.report([Transaction("CASH", "P", "000", 50, -50)],
+                        sponsor_context={"sponsor_attachment_term": "209955"})
 
     def test_closed_cross_fy_history_and_posted_current_refund_are_omitted(self) -> None:
         self.report([
@@ -1096,7 +1116,7 @@ class RefundAllocationTests(unittest.TestCase):
                     output = export_refund_report(pd.DataFrame([row]), Path(directory) / "review.xlsx")
                     sheets = pd.read_excel(output, sheet_name=None)
                     self.assertTrue(sheets["Manual Reviews"].empty)
-                    self.assertEqual(sheets["Direct Deposit"].Detail_Code_Refund_Amt.sum(), 200)
+                    self.assertEqual(sheets["Direct Deposit"]["Refundable Amount"].sum(), 200)
 
     def test_unsettled_or_missing_refund_balance_retains_chronology(self) -> None:
         for balance in (1000, None):
@@ -1194,9 +1214,9 @@ class RefundAllocationTests(unittest.TestCase):
                     sheets = pd.read_excel(output, sheet_name=None)
                     self.assertEqual([name for name, frame in sheets.items() if not frame.empty], ["Future Term"])
                     future = sheets["Future Term"].iloc[0]
-                    self.assertEqual(future["Detail_Code_Delivery"], "REVIEW REQUIRED")
-                    self.assertEqual(future["Detail_Code_Refund_Amt"], 500)
-                    self.assertIn("do not issue any refund", future["Detail_Code_Note"])
+                    self.assertTrue(pd.isna(future["Primary Refund"]))
+                    self.assertEqual(future["Refundable Amount"], 500)
+                    self.assertIn("do not issue any refund", future["Refund Note"])
 
     def test_future_term_credit_nets_each_term_without_treating_debt_as_credit(self) -> None:
         current = [Transaction("PAY0", "P", "000", 200, -200)]
@@ -1222,7 +1242,7 @@ class RefundAllocationTests(unittest.TestCase):
                     output = export_refund_report(pd.DataFrame([row]), Path(directory) / "terms.xlsx")
                     sheets = pd.read_excel(output, sheet_name=None)
                     self.assertEqual([name for name, frame in sheets.items() if not frame.empty], [expected_sheet])
-                    self.assertEqual(Decimal(str(sheets[expected_sheet].iloc[0]["Detail_Code_Refund_Amt"])),
+                    self.assertEqual(Decimal(str(sheets[expected_sheet].iloc[0]["Refundable Amount"])),
                                      row["total_refund_amount"])
 
     def test_future_term_withholds_whole_account_and_preserves_hold_and_review_reasons(self) -> None:
@@ -1243,7 +1263,7 @@ class RefundAllocationTests(unittest.TestCase):
                     output = export_refund_report(pd.DataFrame([row]), Path(directory) / "reviews.xlsx")
                     sheets = pd.read_excel(output, sheet_name=None)
                     self.assertEqual([name for name, frame in sheets.items() if not frame.empty], [expected_sheet])
-                    self.assertEqual(sheets[expected_sheet].iloc[0]["Detail_Code_Refund_Amt"], 550)
+                    self.assertEqual(sheets[expected_sheet].iloc[0]["Refundable Amount"], 550)
 
     @staticmethod
     def voided_check_and_reissue() -> list[Transaction]:
@@ -1540,7 +1560,7 @@ class RefundAllocationTests(unittest.TestCase):
                 with TemporaryDirectory() as directory:
                     output = export_refund_report(pd.DataFrame([row]), Path(directory) / "review.xlsx")
                     sheets = pd.read_excel(output, sheet_name=None)
-                    self.assertEqual({name: frame["Detail_Code_Refund_Amt"].sum()
+                    self.assertEqual({name: frame["Refundable Amount"].sum()
                                       for name, frame in sheets.items() if not frame.empty}, expected)
                     self.assertEqual(sum(expected.values()), row["total_refund_amount"])
 
@@ -1603,7 +1623,7 @@ class RefundAddressReviewTests(unittest.TestCase):
         amounts = {}
         for sheet in workbook:
             headers = [cell.value for cell in sheet[1]]
-            amount_column = headers.index("Detail_Code_Refund_Amt") + 1
+            amount_column = headers.index("Refundable Amount") + 1
             amounts[sheet.title] = sum((Decimal(str(sheet.cell(row, amount_column).value))
                                        for row in range(2, sheet.max_row + 1)), Decimal(0))
         return {sheet: amount for sheet, amount in amounts.items() if amount}
@@ -1654,7 +1674,7 @@ class RefundAddressReviewTests(unittest.TestCase):
         self.assertIn("STUDENT_CHECK_REFUND_BELOW_25", row["review_reasons"])
         workbook = self.workbook(row)
         self.assertEqual(self.amounts(workbook), {"Check Address Review": Decimal(10)})
-        self.assertIn("below $25.00", workbook["Check Address Review"]["F2"].value)
+        self.assertIn("below $25.00", workbook["Check Address Review"]["E2"].value)
 
     def test_address_review_preserves_clearing_reserve_and_rh_precedence(self):
         payments = [Transaction("TUIN", "C", "899", 1000),
@@ -2129,14 +2149,14 @@ class StandaloneRefundReviewTests(unittest.TestCase):
                                     ("Third Party Reviews", "0002", 150.67), ("Refund Holds", "0003", 150.67)):
             headers, values = book[sheet].values
             row = dict(zip(headers, values))
-            self.assertEqual((row["CWID"], row["Detail_Code_Refund_Amt"]), (cwid, amount))
+            self.assertEqual((row["CWID"], row["Refundable Amount"]), (cwid, amount))
             self.assertEqual(row["ED Start"], datetime(2099, 8, 1, 11, 35))
             self.assertEqual(row["Student Address ZIP"], "01234")
             if sheet == "Third Party Reviews":
                 self.assertEqual(row["Sponsor(s)"], "Sponsor One")
                 self.assertEqual(row["Sponsor ID(s)"], "TPS-001")
                 self.assertEqual(row["Contract Number(s)"], "0007")
-                self.assertEqual(row["Current Term"], "209980")
+                self.assertNotIn("Current Term", row)
                 self.assertEqual(row["TPPY Current Term Total"], 80)
                 self.assertIsNone(row["Z0LE Current Term Total"])
                 self.assertEqual(row["Z0LE Activity_Last 7 Days"], "Yes")
@@ -2482,57 +2502,35 @@ class RefundExtractTests(unittest.TestCase):
                 self.assertEqual(workbook[name].sheet_properties.tabColor.rgb[-6:], color)
             for sheet in workbook:
                 headers = [cell.value for cell in sheet[1]]
-                renamed = {
-                    "cwid": "CWID", "last_name": "Last_Name", "first_name": "First_Name",
-                    "tab_delivery": "Detail_Code_Delivery",
-                    "tab_refund_amount": "Detail_Code_Refund_Amt",
-                    "tab_review_note": "Detail_Code_Note",
-                    "full_account_balance": "Current_Total_Balance",
-                    "total_refund_amount": "Total_Owed_to_Student",
-                    "title_iv_balance_due_note": "Title IV Refund Leaves Balance Due",
-                    "student_refund_available_amount": "Student Available Now",
-                    "parent_refund_available_amount": "Parent Available Now",
-                    "student_clearing_reserve_amount": "Student Clearing Reserve",
-                    "parent_clearing_reserve_amount": "Parent Clearing Reserve",
-                    "clearing_payment_amount": "Uncleared Payment Principal",
-                    "clearing_insurance_amount": "Student Insurance Reserve",
-                    "clearing_payment_count": "Uncleared Payment Count",
-                    "clearing_next_eligible_date": "Next Clearing Date",
-                    "clearing_final_eligible_date": "Final Clearing Date",
-                    "student_address_type": "Student Address Type",
-                    "student_address_line1": "Student Address Line 1",
-                    "student_address_line2": "Student Address Line 2",
-                    "student_address_line3": "Student Address Line 3",
-                    "student_address_city": "Student Address City",
-                    "student_address_state": "Student Address State",
-                    "student_address_zip": "Student Address ZIP",
-                    "student_address_nation": "Student Address Nation",
-                    "student_check_address_flag": "Student Check Address Flag",
-                    "proposed_student_delivery": "Proposed_DetailCode&Amt",
-                    "raw_delinquency_code": "Active RH",
-                    "active_ed_ind": "Active ED",
-                    "ed_activity_date": "ED Start",
-                    "plus_to_student_status": "PPL to Student",
-                }
-                omitted = {
-                    "original_payment_row_count", "deceased_ind", "deceased_date",
-                    "confidential_ind", "ambiguous_source_pool_count",
-                    "last_ar_activity_date", "account_control_activity_date",
-                }
-                third_party_headers = {
-                    "sponsor_names": "Sponsor(s)", "sponsor_ids": "Sponsor ID(s)",
-                    "contract_numbers": "Contract Number(s)", "third_party_current_term": "Current Term",
-                    "current_term_tppy_total": "TPPY Current Term Total",
-                    "current_term_z0le_total": "Z0LE Current Term Total",
-                    "z0le_activity_last_7_days": "Z0LE Activity_Last 7 Days",
-                }
-                renamed.update(third_party_headers)
-                if sheet.title != "Third Party Reviews":
-                    omitted.update(third_party_headers)
-                self.assertEqual(headers, [renamed.get(h, h) for h in WORKBOOK_COLUMNS
-                                           if h not in omitted])
+                common_headers = [
+                    "CWID", "Last_Name", "First_Name", "Refundable Amount", "Refund Note",
+                    "Total Account Balance", "Total Owed (Calculated)", "Title IV Over Refunds",
+                    "Student Refund after PPL", "Active RH", "Active ED", "ED Start", "PPL to Student",
+                    "proposed_parent_delivery", "Parent Refund from PPL", "Student Clearing Reserve",
+                    "Reserved for Payment Clearing", "Next Clearing Date", "Student Address Type",
+                    "Student Address Line 1", "Student Address Line 2", "Student Address Line 3",
+                    "Student Address City", "Student Address State", "Student Address ZIP",
+                    "Student Address Nation", "Student Check Address Flag", "Latest DC Source",
+                    "Sponsored Student", "TSARFND Checkmark",
+                ]
+                sponsor_headers = [
+                    "Sponsor(s)", "Sponsor ID(s)", "Contract Number(s)", "TPPY Current Term Total",
+                    "Z0LE Current Term Total", "Z0LE Activity_Last 7 Days",
+                ] if sheet.title == "Third Party Reviews" else [None] * 6
+                self.assertEqual(headers, common_headers + sponsor_headers + [
+                    "Primary Refund", "Secondary Refund", "Refund Overflow",
+                ])
+                self.assertEqual(sheet.column_dimensions["AE"].hidden, sheet.title != "Third Party Reviews")
                 self.assertFalse(sheet.tables)
                 self.assertEqual(sheet.freeze_panes, "A2")
+            clearing = workbook["Payment Clearing"]
+            self.assertFalse(clearing.column_dimensions["E"].hidden)
+            self.assertFalse(clearing.column_dimensions["R"].hidden)
+            self.assertFalse(workbook["Check Address Review"].column_dimensions["AA"].hidden)
+            self.assertTrue(workbook["Third Party Reviews"].column_dimensions["D"].hidden)
+            for column in ("E", "G", "R", "AA"):
+                self.assertEqual(workbook["ACH Reviews"].column_dimensions[column].hidden,
+                                 workbook["Mines Park Reviews"].column_dimensions[column].hidden)
             workbook.close()
 
     def test_export_partitions_methods_and_preserves_review_accounts(self) -> None:
@@ -2547,7 +2545,7 @@ class RefundExtractTests(unittest.TestCase):
                        proposed_student_delivery=delivery,
                        proposed_parent_delivery="RFDP" if parent else "NONE",
                        plus_to_student_status="N" if parent else "NOT_APPLICABLE",
-                       refund_hold_ind="N", fdpl_aidy_code="9900",
+                       refund_hold_ind="N", refund_account_selected_ind="Y", latest_dc_source="CASH",
                        third_party_review_required_ind="N", review_status="READY_FOR_STAFF_REVIEW",
                        last_ar_activity_date=datetime(2099, 8, 31, 12, 30), fdpl_row_count=1)
             row.update(changes)
@@ -2578,7 +2576,7 @@ class RefundExtractTests(unittest.TestCase):
             account("TEST-WAIT", 100, delivery="ACHK Clearing Wait until 09/16/2099 / 40.00; ARFD (System) 60.00"),
             account("TEST-HOLD", 45, 5, "Refund Hold - Student",
                     proposed_parent_delivery="Refund Hold - Parent", refund_hold_ind="Y",
-                    raw_delinquency_code="RH",
+                    raw_delinquency_code="RH", refund_account_selected_ind="N",
                     review_status="HOLD",
                     review_reasons=("REFUND_HOLD_RH; Mines Park Charge - Review; "
                                     "CHCK_CLEARING_WAIT_UNTIL_09/19/2099_AMOUNT_20.00")),
@@ -2613,9 +2611,9 @@ class RefundExtractTests(unittest.TestCase):
             export_refund_report(report, output)
             sheets = pd.read_excel(output, sheet_name=None)
             sheets = {name: sheet.rename(columns={
-                "CWID": "cwid", "Detail_Code_Refund_Amt": "tab_refund_amount",
-                "Detail_Code_Note": "tab_review_note", "Detail_Code_Delivery": "tab_delivery",
-                "Total_Owed_to_Student": "total_refund_amount",
+                "CWID": "cwid", "Refundable Amount": "tab_refund_amount",
+                "Refund Note": "tab_review_note",
+                "Total Owed (Calculated)": "total_refund_amount",
             }) for name, sheet in sheets.items()}
             for name, amounts in expected.items():
                 self.assertEqual(dict(zip(sheets[name].cwid, sheets[name].tab_refund_amount)), amounts)
@@ -2625,8 +2623,7 @@ class RefundExtractTests(unittest.TestCase):
             self.assertEqual(sheets["ACH or CC Refunds"].iloc[0].total_refund_amount, 225)
             self.assertTrue(sheets["Check Refund < 25"].tab_review_note.str.contains("do not issue a check").all())
             system_row = sheets["Direct Deposit"].loc[sheets["Direct Deposit"].cwid == "TEST-SYS"].iloc[0]
-            self.assertEqual(system_row.review_status,
-                             "WAIT_CHECK_CLEARING")
+            self.assertNotIn("review_status", sheets["Direct Deposit"])
             self.assertEqual(system_row.tab_review_note,
                              "CHCK clearing wait: 40.00 becomes eligible on 09/17/2099.")
             self.assertEqual(sheets["Refund by Check"].loc[
@@ -2644,55 +2641,56 @@ class RefundExtractTests(unittest.TestCase):
                 self.assertFalse(sheet.tables)
                 self.assertIn("$", sheet.cell(2, WORKBOOK_COLUMNS.index("tab_refund_amount") + 1).number_format)
                 headers = [cell.value for cell in sheet[1]]
-                for header in ("Current_Total_Balance", "Total_Owed_to_Student"):
+                for header in ("Total Account Balance", "Total Owed (Calculated)"):
                     self.assertIn("$", sheet.cell(2, headers.index(header) + 1).number_format)
                 self.assertEqual(sheet.cell(2, headers.index("ED Start") + 1).number_format,
-                                 "mm/dd/yyyy h:mm AM/PM")
-                self.assertIn("refund_hold_ind", headers)
-                self.assertIn("fdpl_aidy_code", headers)
+                                 "mm/dd/yyyy")
+                self.assertNotIn("refund_hold_ind", headers)
+                self.assertNotIn("fdpl_aidy_code", headers)
                 self.assertNotIn("plus_to_student_status", headers)
                 self.assertIn("PPL to Student", headers)
-                for column in ("student_refund_amount", "proposed_parent_delivery", "parent_refund_amount"):
+                for column in ("Student Refund after PPL", "proposed_parent_delivery", "Parent Refund from PPL"):
                     self.assertIn(column, headers)
                 source_rows = {row["cwid"]: row for row in rows}
                 for values in sheet.iter_rows(min_row=2, values_only=True):
                     source = source_rows[values[headers.index("CWID")]]
-                    for column in (
-                        "student_refund_amount", "proposed_parent_delivery", "parent_refund_amount",
-                        "plus_to_student_status", "refund_hold_ind", "fdpl_aidy_code",
+                    for column, header in (
+                        ("student_refund_amount", "Student Refund after PPL"),
+                        ("proposed_parent_delivery", "proposed_parent_delivery"),
+                        ("parent_refund_amount", "Parent Refund from PPL"),
+                        ("plus_to_student_status", "PPL to Student"),
+                        ("refund_account_selected_ind", "TSARFND Checkmark"),
+                        ("latest_dc_source", "Latest DC Source"),
                     ):
-                        header = "PPL to Student" if column == "plus_to_student_status" else column
                         value = values[headers.index(header)]
                         if isinstance(source[column], Decimal):
                             value = Decimal(str(value))
-                        self.assertEqual(value, source[column],
-                                         (sheet.title, source["cwid"], column))
-                for column in ("student_refund_amount", "parent_refund_amount"):
+                        self.assertEqual(value, source[column], (sheet.title, source["cwid"], column))
+                for column in ("Student Refund after PPL", "Parent Refund from PPL"):
                     self.assertIn("$", sheet.cell(2, headers.index(column) + 1).number_format)
                 if sheet.title == "Refund to Parent":
                     self.assertEqual(sheet.cell(2, headers.index("PPL to Student") + 1).value, "N")
-                    self.assertEqual(sheet.cell(2, headers.index("student_refund_amount") + 1).value, 150)
+                    self.assertEqual(sheet.cell(2, headers.index("Student Refund after PPL") + 1).value, 150)
                     self.assertEqual(sheet.cell(2, headers.index("proposed_parent_delivery") + 1).value, "RFDP")
-                    self.assertEqual(sheet.cell(2, headers.index("parent_refund_amount") + 1).value, 75)
+                    self.assertEqual(sheet.cell(2, headers.index("Parent Refund from PPL") + 1).value, 75)
                 if sheet.title == "Refund Holds":
                     self.assertEqual(sheet.cell(2, headers.index("Active RH") + 1).value, "RH")
                 if sheet.title == "Direct Deposit":
                     self.assertEqual(sheet.cell(2, headers.index("CWID") + 1).value, "TEST-SYS")
-                    self.assertEqual(sheet.cell(2, headers.index("Detail_Code_Delivery") + 1).value,
-                                     "ARFD (Direct Deposit) 90.00")
-                    self.assertEqual(sheet.cell(2, headers.index("Detail_Code_Refund_Amt") + 1).value, 90)
-                    self.assertEqual(sheet.cell(2, headers.index("Proposed_DetailCode&Amt") + 1).value,
-                                     "ARFD (Direct Deposit)")
+                    self.assertEqual(sheet["AK2"].value, "Student: ARFD (Direct Deposit) $90.00")
+                    self.assertEqual(sheet.cell(2, headers.index("Refundable Amount") + 1).value, 90)
                     self.assertEqual(sheet.cell(2, headers.index("Active ED") + 1).value, "Y")
                     self.assertEqual(sheet.cell(2, headers.index("ED Start") + 1).value,
                                      datetime(2099, 8, 31, 12, 30))
-                for column in ("Detail_Code_Delivery", "Proposed_DetailCode&Amt"):
-                    for cells in sheet.iter_cols(min_col=headers.index(column) + 1,
-                                                max_col=headers.index(column) + 1, min_row=2):
-                        self.assertTrue(all("(System)" not in str(cell.value) for cell in cells))
-            self.assertIn("ARFD (Direct Deposit) 60.00", sheets["ACH Clearing"].iloc[0]["Proposed_DetailCode&Amt"])
-            self.assertEqual(sheets["ACH or CC Refunds"].iloc[0].tab_delivery,
-                             "AFRD (Transact) 20.00; CRVC (Transact) 30.00")
+            mix = workbook["ACH or CC Refunds"]
+            parent = workbook["Refund to Parent"]
+            self.assertEqual(mix["AK2"].value, "Student: AFRD (Transact) $20.00")
+            self.assertEqual(mix["AL2"].value, "Student: CRVC (Transact) $30.00")
+            self.assertEqual(mix["AM2"].value, "Student: RFND (CHECK) $100.00; Parent: RFDP $75.00")
+            self.assertEqual([mix[f"{col}2"].value for col in ("AK", "AL", "AM")],
+                             [parent[f"{col}2"].value for col in ("AK", "AL", "AM")])
+            self.assertEqual(workbook["ACH Clearing"]["AL2"].value, "Student: ARFD (Direct Deposit) $60.00")
+            self.assertIsNone(workbook["Refund Holds"]["AK2"].value)
             workbook.close()
         pd.testing.assert_frame_equal(report, original)
 

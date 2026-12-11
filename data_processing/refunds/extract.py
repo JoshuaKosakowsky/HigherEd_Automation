@@ -214,6 +214,7 @@ def _read_cached(path: Path) -> pd.DataFrame:
             "sponsor_names": "string",
             "sponsor_ids": "string",
             "contract_numbers": "string",
+            "sponsor_attachment_term": "string",
             "student_address_type": "string",
             "student_address_line1": "string",
             "student_address_line2": "string",
@@ -451,7 +452,7 @@ def _complete_partition(
 
 def _manifest_values(settings: ExtractSettings) -> dict[str, object]:
     return {
-        "format_version": 8,
+        "format_version": 9,
         "student_address_policy_sha256": sha256(
             (QUERY_DIRECTORY / "refund_student_addresses.sql").read_bytes()
         ).hexdigest(),

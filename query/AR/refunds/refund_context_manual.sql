@@ -278,25 +278,17 @@ account_controls AS MATERIALIZED (
     INNER JOIN batch_scope s ON s.pidm = a.tbbacct_pidm
     GROUP BY a.tbbacct_pidm
 ),
-sponsor_terms AS MATERIALIZED (
-    SELECT s.pidm, s.current_term AS term_code FROM batch_scope s
-    UNION
-    SELECT t.tbraccd_pidm, t.tbraccd_term_code
-    FROM batch_scope s
-    INNER JOIN taismgr.tbraccd t ON t.tbraccd_pidm = s.pidm
-    WHERE t.tbraccd_detail_code IN ('TPPY', 'Z0LE', 'C529')
-),
 sponsor_attachments AS MATERIALIZED (
-    -- Keep attachment history for manual review; do not guess deletion/auth rules.
+    -- Show selected-term attachments; historical activity can still trigger review.
     SELECT DISTINCT cs.tbbcstu_stu_pidm AS pidm,
         cs.tbbcstu_contract_pidm AS sponsor_pidm,
         NULLIF(TRIM(CONCAT_WS(' ', i.spriden_last_name, i.spriden_first_name)), '') AS sponsor_name,
         NULLIF(TRIM(i.spriden_id), '') AS sponsor_id,
         NULLIF(TRIM(CAST(cs.tbbcstu_contract_number AS text)), '') AS contract_number
-    FROM sponsor_terms s
+    FROM batch_scope s
     INNER JOIN taismgr.tbbcstu cs
         ON cs.tbbcstu_stu_pidm = s.pidm
-       AND cs.tbbcstu_term_code = s.term_code
+       AND cs.tbbcstu_term_code = s.target_term
     LEFT JOIN saturn.spriden i
         ON i.spriden_pidm = cs.tbbcstu_contract_pidm
        AND i.spriden_change_ind IS NULL
@@ -342,6 +334,7 @@ SELECT
     a.account_control_activity_date,
     COALESCE(e.active_ed_row_count, 0) AS active_ed_row_count,
     e.ed_activity_date,
+    s.target_term AS sponsor_attachment_term,
     sc.sponsor_names,
     sc.sponsor_ids,
     sc.contract_numbers,

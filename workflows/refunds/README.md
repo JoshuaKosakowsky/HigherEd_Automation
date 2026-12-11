@@ -214,8 +214,7 @@ whether the Title IV payment priority is `800` or `000`. The same account with
 non-Title-IV funds at either priority can pay the fee, leaving refund $100 and
 no unpaid fee. An unlisted allowable charge at `789` can be paid by Title IV.
 
-Every workbook tab includes **Title IV Refund Leaves Balance Due**, immediately
-after **Total_Owed_to_Student**. From **0.28.3**, it contains only `Yes` or `No`:
+Every refund tab includes **Title IV Over Refunds** after **Total Owed (Calculated)**. From **0.28.3**, it contains only `Yes` or `No`:
 `Yes` means a calculated Title IV refund would leave non-allowable charges owed;
 all other cases, including an unresolved recipient split, display `No`. A `No`
 does not clear a review requirement: unresolved cases retain their existing
@@ -313,9 +312,9 @@ credit, and retains the existing missing-data safeguards. Stored balances do
 not replace the existing charges-minus-payments calculation.
 
 The workbook places the **entire account** on Future Term, including any current
-credit, with `REVIEW REQUIRED` and a do-not-refund note. No student or parent
-portion appears on a payment tab. RH retains first priority on Refund Holds;
-other applicable reasons, including sponsor and housing reviews, remain visible.
+credit, and records a do-not-refund note in the hidden **Refund Note** field.
+RH retains first priority on Refund Holds. The allocation report retains other
+applicable reasons, including sponsor and housing reviews.
 Future-term activity still blocks recipient assignment. This change only
 classifies that existing review population: it does not expand extraction,
 recalculate refund amounts, apply current funds to future charges, or release
@@ -402,8 +401,8 @@ the first clears, the remaining reserve is $535, then zero after the second.
   effective.
 - A surviving positive HOMP charge in the target term, or effective 0–32 days
   ago in any term, adds `Mines Park Charge - Review`. This includes paid charges
-  in settled history, but excludes fully reversed charges. Refund amounts and
-  delivery remain visible for staff review.
+  in settled history, but excludes fully reversed charges. The workbook shows
+  the account amount under review on **Mines Park Reviews**.
 
 These implement the institution's supplied allocation policies; the workbook
 remains a review proposal, not approval to disburse funds.
@@ -422,7 +421,6 @@ Only **Third Party Reviews** adds these columns:
 | Sponsor(s) | Sponsor name from current SPRIDEN identity |
 | Sponsor ID(s) | Sponsor ID from current SPRIDEN identity |
 | Contract Number(s) | TBBCSTU contract number, retained as text |
-| Current Term | Calendar-derived term using the run date and existing Mines term boundaries |
 | TPPY Current Term Total | Signed TBRACCD amounts for TPPY in that current term, including reversals |
 | Z0LE Current Term Total | Signed TBRACCD amounts for Z0LE in that current term, including reversals |
 | Z0LE Activity_Last 7 Days | Yes for any Z0LE activity whose Feed Date is today or one of the preceding six calendar days; otherwise No |
@@ -432,8 +430,10 @@ flag checks all extracted terms and includes reversal activity; it does not use
 Effective Date or Activity Date. Missing amounts leave the affected total blank
 and retain existing data-quality review reasons.
 
-Sponsor attachments cover the calendar-derived current term and terms with
-TPPY, Z0LE, or C529 activity. Lists are aligned by sponsor ID, sponsor PIDM and
+Sponsor names, IDs, and contracts come from the selected refund term, which
+defaults to the current term. Historical activity can still trigger third-party
+review. TPPY and Z0LE totals still use the calendar-derived current term. Lists
+are aligned by sponsor ID, sponsor PIDM and
 contract number; a sponsor repeats when it has multiple contracts. Duplicate
 attachments are removed before aggregation and PLUS authorization joins, without
 multiplying transactions. Missing sponsor identity is labeled unavailable;
@@ -449,14 +449,17 @@ Synthetic acceptance cases:
 - Current-term TPPY +100/-20 and Z0LE +50/-10: show 80 and 40, regardless of
   an overridden target term. Duplicate PLUS rows do not change either total.
 - Z0LE Feed Date six days before the run: Yes; seven days before or tomorrow: No.
+- For a selected fall term, a fall sponsor and a spring-only sponsor produce
+  only the fall sponsor, ID, and contract. A historical TPPY credit still routes
+  to Third Party Reviews even when the selected term has no sponsor attachment.
 - RH plus a third-party review condition: the entire refund remains on Refund
   Holds, preserving the third-party reason. Third Party Reviews stays empty.
 
 **Refresh both manual downloads or start a new API extraction after upgrading.**
-Old downloads lacking Feed Date, sponsor columns, or the Non-Allowable Charge
-flag or student-address fields are rejected with a request to rerun the current
-export SQL. Caches now use format version 8 and include both policy fingerprints;
-older formats cannot resume. Run `validate_refund_schema.sql` to confirm SPRADDR, TBBCSTU fields and
+Old downloads lacking Feed Date, sponsor columns, the selected-term sponsor
+marker, Non-Allowable Charge flag, or student-address fields require a fresh
+export. Cache format 9 includes both policy fingerprints. Run
+`validate_refund_schema.sql` to confirm SPRADDR, TBBCSTU fields and
 TBRACCD_FEED_DATE in the actual Insights schema, then compare representative
 sponsors/contracts against TSACONT before operational use. Candidate selection
 now includes historical TPPY accounts; production-size extraction timing needs
@@ -567,11 +570,9 @@ category is empty:
 - **Mines Park Reviews:** the entire account refund pending housing review.
 
 RH takes precedence over every delivery and review tab, followed by Future Term.
-Otherwise, third-party review takes precedence over Mines Park review. All
-applicable reasons remain visible so staff can address them after a hold is
-removed. Other existing review statuses and reasons stay on the applicable
-method tabs: a tab assignment is
-**not approval to issue a refund**.
+Otherwise, third-party review takes precedence over Mines Park review. The
+allocation report retains all applicable review statuses and reasons. The
+workbook is for review before staff approve refunds.
 
 The $25 minimum does not apply to Parent PLUS refunds payable to the parent;
 those remain on Refund to Parent. Existing RH, ownership and manual-review
@@ -587,76 +588,43 @@ reasons. `WAIT_CHECK_MINIMUM` is the status unless a hold, manual review,
 clearing reserve or address review takes precedence; other available delivery portions retain
 their routes.
 
-Mixed refunds can appear on multiple tabs, but each account appears at most
-once per tab. **Detail_Code_Delivery** identifies that tab's method(s), and
-**Detail_Code_Refund_Amt** contains only that portion. Sum this portion across
-tabs; account-level totals repeat as context. **Detail_Code_Note** explains
-account review placement. These three fields follow the student's name.
+Mixed refunds can appear on multiple tabs, with at most one row per account per
+tab. **Refundable Amount** (D) is the portion assigned to that tab or the account
+total on a single account-level review tab. **Refund Note** (E) explains the
+tab assignment where applicable. Sum **Refundable Amount** across tabs to
+reconcile to the account total. The amount carried by a manually moved row is
+the value calculated for its original tab.
 
-From **0.30.17**, **Active RH**, **Active ED**, **ED Start**, and **PPL to Student**
-appear together in columns L–O, immediately after `student_refund_amount` in K.
-All other shared columns keep their relative order, with `plus_auth_activity_date`
-last. The seven sponsor-context columns remain appended only on **Third Party
-Reviews**. Column values, formats, and the underlying allocation report order
-are unchanged.
+Every refund tab uses the same A–AD columns. The workbook hides fields by tab
+and retains their cell values. **Third Party Reviews** has the six sponsor and
+activity fields in AE–AJ. The other tabs leave those positions blank and hidden
+so **Primary Refund**, **Secondary Refund**, and **Refund Overflow** align in
+AK–AM. **Run Details**, when present, records standalone run metadata.
 
-All tabs use the following displayed-header mapping and retain the student/parent
-context fields listed below.
+The three breakdown columns describe the account's proposed portions. The
+existing student delivery order lists ACH, card codes, and the remaining
+student routes. The parent and clearing portions follow. Each entry identifies
+the recipient, method or reserve, and amount. Review portions carry the
+destination review label. An account-level hold, future term, sponsor or housing
+review, or unresolved split has blank breakdown fields. For example, $60 AFRD
+and $40 CRVC for the student plus $25 RFDP for the parent show AFRD in Primary
+Refund, CRVC in Secondary Refund, and RFDP in Refund Overflow. The ACH/card
+tab's Refundable Amount is $100 and the parent tab's is $25.
 
-| Original field | Displayed header |
-| --- | --- |
-| `cwid` | `CWID` |
-| `last_name` | `Last_Name` |
-| `first_name` | `First_Name` |
-| `tab_delivery` | `Detail_Code_Delivery` |
-| `tab_refund_amount` | `Detail_Code_Refund_Amt` |
-| `tab_review_note` | `Detail_Code_Note` |
-| `full_account_balance` | `Current_Total_Balance` |
-| `total_refund_amount` | `Total_Owed_to_Student` |
-| `student_refund_available_amount` | `Student Available Now` |
-| `parent_refund_available_amount` | `Parent Available Now` |
-| `student_clearing_reserve_amount` | `Student Clearing Reserve` |
-| `parent_clearing_reserve_amount` | `Parent Clearing Reserve` |
-| `clearing_payment_amount` | `Uncleared Payment Principal` |
-| `clearing_insurance_amount` | `Student Insurance Reserve` |
-| `clearing_payment_count` | `Uncleared Payment Count` |
-| `clearing_next_eligible_date` | `Next Clearing Date` |
-| `clearing_final_eligible_date` | `Final Clearing Date` |
-| `student_address_type` | `Student Address Type` |
-| `student_address_line1` / `line2` / `line3` | `Student Address Line 1` / `2` / `3` |
-| `student_address_city` | `Student Address City` |
-| `student_address_state` | `Student Address State` |
-| `student_address_zip` | `Student Address ZIP` |
-| `student_address_nation` | `Student Address Nation` |
-| `student_check_address_flag` | `Student Check Address Flag` |
-| `proposed_student_delivery` | `Proposed_DetailCode&Amt` |
-| `raw_delinquency_code` | `Active RH` |
-| `active_ed_ind` | `Active ED` |
-| `ed_activity_date` | `ED Start` |
-| `plus_to_student_status` | `PPL to Student` |
+**Latest DC Source** displays the detail code of the contributing source with
+the highest known Banner transaction number. A fully used payment is outside
+that population. For example, if transactions 10 (CASH) and 20 (SCHP) still
+contribute credit and transaction 30 (ACHK) was fully used, the workbook shows
+SCHP. The allocation report retains its detailed source list.
 
-Every tab omits `original_payment_row_count`, `deceased_ind`, `deceased_date`,
-`confidential_ind`, `ambiguous_source_pool_count`, `last_ar_activity_date`, and
-`account_control_activity_date`. These omitted fields remain available internally.
-Every tab includes `student_refund_amount`, `proposed_parent_delivery`,
-`parent_refund_amount`, `plus_to_student_status` (displayed as **PPL to Student**),
-`refund_hold_ind`, and `fdpl_aidy_code` as account context. These fields repeat
-when an account appears on multiple tabs; they are not the tab's refund portion.
-On **Refund to Parent**, **Detail_Code_Refund_Amt** is the available parent
-portion; `parent_refund_amount` includes any amount still reserved for clearing.
-Sum **Detail_Code_Refund_Amt** when combining portions across tabs;
-**Total_Owed_to_Student** remains the account-level total.
+**TSARFND Checkmark** displays the Banner refund-account indicator as
+`Y`, `N`, or `UNKNOWN`. **Active RH** displays the raw delinquency code.
+**ED Start** shows the existing hold timestamp in Excel short-date format.
+The address fields on the parent tab carry student address context.
 
-Both **Detail_Code_Delivery** and **Proposed_DetailCode&Amt** display the system
-route as `ARFD (Direct Deposit)`, including mixed-method values. The underlying
-detail code remains ARFD; the internal allocation report uses `ARFD (System)`.
-The renamed columns retain their existing values: **Active RH** is the raw
-delinquency code, **Active ED** is the ED indicator, and **ED Start** is the
-existing ED hold activity timestamp.
-
-The sheets use ordinary cells with formatted headers, currency/date formats,
-frozen headers, and regular column filters. They contain no Excel Table objects.
-This presentation change does not alter allocation, ownership, or SQL scope.
+The sheets use ordinary cells with formatted headers, frozen headers, and
+regular column filters. The layout and visibility are tracked in
+[issue #34](https://github.com/JoshuaKosakowsky/HigherEd_Automation/issues/34#issuecomment-7560851098).
 
 ## Run
 

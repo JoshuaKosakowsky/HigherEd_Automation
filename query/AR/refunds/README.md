@@ -19,28 +19,21 @@ fiscal-period folder in shared Mines OneDrive. See the [refund workflow run
 instructions](../../../workflows/refunds/README.md#run) for the filing path.
 Local CSV extracts are ignored by Git because they contain student-account data.
 
-The workbook separates refund methods and review queues into plain worksheets,
-without Excel tables. All tabs retain the student/parent amount and parent-delivery
-context columns, `plus_to_student_status` displayed as **PPL to Student**,
-`refund_hold_ind`, and `fdpl_aidy_code`. These account-level fields repeat across
-tabs when a refund is split. All tabs display `raw_delinquency_code`,
-`active_ed_ind`, and `ed_activity_date` as **Active RH**, **Active ED**, and
-**ED Start**. These are header changes; the underlying values are preserved.
-The workbook displays `ARFD (System)` as `ARFD (Direct Deposit)` in delivery
-cells. For mixed refunds, use `Detail_Code_Refund_Amt` for each tab's portion; account totals
-repeat as context. See the
+The workbook separates refund methods and review queues into plain worksheets.
+**Refundable Amount** is the amount assigned to the current tab. **Primary
+Refund**, **Secondary Refund**, and **Refund Overflow** show the account's
+recipient and method breakdown in fixed positions across sheets. **Latest DC
+Source** is the detail code with the highest known Banner transaction number
+among remaining credit sources. The standalone and Python reports also retain
+the complete `balance_sources` field. See the
 [workbook tab guide](../../../workflows/refunds/README.md#workbook-tabs).
 
-Starting with 0.27.0, the flat transaction extract includes TBRACCD_FEED_DATE;
-the context extract aggregates TBBCSTU sponsor attachments and current SPRIDEN
-identity before joining PLUS authorizations. **Regenerate both manual downloads**
-after upgrading. Old downloads and format-version-4 API caches cannot supply the
-new report context and must be refreshed. Version 0.28.0 additionally requires
-`non_allowable_charge_ind` in transactions. From 0.28.1 it is derived from the
-owner-confirmed Non-Allowable detail-code list because the Banner checkbox's
-source column is unavailable in Insights. Regenerate paired downloads; API
-caches use format version 8 and both policy fingerprints to reject stale flags
-and address rules.
+The transaction extract includes TBRACCD_FEED_DATE and
+`non_allowable_charge_ind`. The context extract aggregates TBBCSTU attachments
+for the selected refund term and SPRIDEN identity before joining PLUS
+authorizations. `sponsor_attachment_term` identifies that term. **Refresh paired
+manual downloads after upgrading.** API cache format 9 rejects older sponsor
+attachment data and includes both policy fingerprints.
 
 From **0.28.5**, `refund_student_addresses.sql` supplies shared SPRADDR selection
 for the context extract and `Refunds.sql`: PR → TX → MA → PA → BI, highest sequence
@@ -354,7 +347,7 @@ mixed parent/student result.
 Only unused ACH/card principal routes to Transact. Ordinary student funds use
 ARFD (System) with active ED, otherwise RFND (CHECK). RH overrides student
 and parent delivery and every workbook review route. The entire account refund
-stays on Refund Holds while RH is active; other review reasons remain visible.
+stays on Refund Holds while RH is active. The allocation report retains other review reasons.
 CRAM, CRDS, CRMC, and CRVC use their own code plus (Transact), without
 a clearing delay. ACHK becomes eligible on effective date +16 days; day 180 is
 included, and older funds carry the May Be Too Old note. Multiple methods show

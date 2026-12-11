@@ -19,6 +19,7 @@ CENT = Decimal("0.01")
 ZERO = Decimal("0.00")
 CLEARING_INSURANCE_PER_PAYMENT = Decimal("35.00")
 STUDENT_CHECK_MINIMUM = Decimal("25.00")
+UNKNOWN_TRANSACTION_NUMBER = 2**63 - 1
 PRIORITY_PATTERN = re.compile(r"^[0-9]{1,3}$")
 ORIGINAL_PAYMENT_CODES = {"ACHK", "CRDS", "CRED", "CRVC", "CRAM", "CRMC"}
 CARD_PAYMENT_CODES = ("CRAM", "CRDS", "CRMC", "CRVC")
@@ -74,6 +75,7 @@ CONTEXT_COLUMNS = {
     "sponsor_names",
     "sponsor_ids",
     "contract_numbers",
+    "sponsor_attachment_term",
 }
 
 REPORT_COLUMNS = [
@@ -99,6 +101,7 @@ REPORT_COLUMNS = [
     *STUDENT_ADDRESS_COLUMNS,
     "student_check_address_flag",
     "balance_sources",
+    "latest_dc_source",
     "plus_to_student_status",
     "parent_plus_target_term",
     "refund_split_status",
@@ -255,7 +258,7 @@ def _priority_matches(charge_priority: str | None, payment_priority: str | None)
 
 
 def _sort_number(value: object) -> int:
-    return _integer(value, 2**63 - 1)
+    return _integer(value, UNKNOWN_TRANSACTION_NUMBER)
 
 
 def _normalize_columns(frame: pd.DataFrame) -> pd.DataFrame:
@@ -291,7 +294,7 @@ def _normalize_transaction(row: dict[str, Any], source_id: int) -> dict[str, Any
         "term_sort": int(term) if fiscal_year_start(term) is not None else None,
         "fiscal_year_start": fiscal_year_start(term),
         "aidy_code": _text(row["aidy_code"]),
-        "tran_number": _integer(row["tran_number"], 2**63 - 1),
+        "tran_number": _sort_number(row["tran_number"]),
         "detail_code": _text(row["detail_code"], upper=True) or "",
         "raw_amount": raw_amount,
         "amount_missing": _is_missing(row["amount"]),
@@ -1221,6 +1224,11 @@ def _allocate_account(
         f"remaining {_format_money(source['source_credit_amount'])}"
         for source in selected_sources
     ) or None
+    latest_source = max(
+        (source for source in selected_sources if source["tran_number"] != UNKNOWN_TRANSACTION_NUMBER),
+        key=lambda source: source["tran_number"],
+        default=None,
+    )
 
     address_flag = (
         account["student_address_review"]
@@ -1318,6 +1326,7 @@ def _allocate_account(
         "clearing_next_eligible_date": clearing["next_date"],
         "clearing_final_eligible_date": clearing["final_date"],
         "balance_sources": balance_sources,
+        "latest_dc_source": latest_source["detail_code"] if latest_source else None,
         "plus_to_student_status": plus_status,
         "parent_plus_target_term": parameters.target_term,
         "refund_split_status": "UNDETERMINED_SEE_REVIEW_REASONS" if student_amount is None else "CALCULATED_SUBJECT_TO_REVIEW",
@@ -1379,6 +1388,8 @@ def allocate_refunds(
     context = _normalize_columns(context_frame)
     _validate_columns(transactions, TRANSACTION_COLUMNS, "Transaction")
     _validate_columns(context, CONTEXT_COLUMNS, "Context")
+    if not context["sponsor_attachment_term"].map(_text).eq(parameters.target_term).all():
+        raise ValueError("Context sponsor attachments are from a different term. Rerun the current refund export SQL.")
 
     normalized_transactions = []
     if progress_reporter:

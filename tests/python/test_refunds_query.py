@@ -20,13 +20,12 @@ from openpyxl import load_workbook
 
 from data_processing.refunds import REPORT_COLUMNS, RefundParameters, allocate_refunds
 from data_processing.refunds.export import (
-    WORKBOOK_HEADERS, WORKBOOK_OMITTED_COLUMNS, WORKBOOK_COLUMNS, THIRD_PARTY_COLUMNS,
+    REFUND_BREAKDOWN_COLUMNS, WORKBOOK_HEADERS, WORKBOOK_COLUMNS, THIRD_PARTY_COLUMNS,
 )
 from data_processing.refunds.extract import (
     ExtractSettings, render_extract_sql, render_non_allowable_policy_sql, render_student_address_sql,
 )
 from data_processing.refunds.pipeline import run_refund_download_pipeline, run_standalone_refund_pipeline
-from data_processing.refunds.terms import derive_target_term
 from tests.python import test_refunds_workflow as python_cases
 
 
@@ -384,9 +383,10 @@ class RefundExtractSqlTests(unittest.TestCase):
     def tearDown(self) -> None:
         self.database.close()
 
-    def extract(self, name: str, run_date: date = date(2099, 8, 31)) -> pd.DataFrame:
+    def extract(self, name: str, run_date: date = date(2099, 8, 31),
+                target_term: str = "209910") -> pd.DataFrame:
         template = REFUNDS_QUERY.with_name(f"refund_{name}_extract.sql").read_text()
-        query = render_extract_sql(template, ExtractSettings("209910", 1, Path("unused"), run_date=run_date), 0)
+        query = render_extract_sql(template, ExtractSettings(target_term, 1, Path("unused"), run_date=run_date), 0)
         query = query.replace("CAST(run_date - INTERVAL '2 years' AS date)", "date(run_date, '-2 years')")
         query = query.replace("p.run_date - INTERVAL '32 days'", "date(p.run_date, '-32 days')")
         query = query.replace("p.run_date + INTERVAL '1 day'", "date(p.run_date, '+1 day')")
@@ -404,7 +404,7 @@ class RefundExtractSqlTests(unittest.TestCase):
                                          columns=[column[0] for column in cursor.description])
 
     def test_context_aggregates_sponsors_without_multiplying_authorizations_or_transactions(self) -> None:
-        context = self.extract("context")
+        context = self.extract("context", target_term="209980")
         student = context[context.pidm == 1]
         self.assertEqual(len(student), 2)  # Two PLUS authorizations, not four sponsor combinations.
         self.assertEqual(set(student.sponsor_names), {"Sponsor One | Sponsor Two"})
@@ -417,15 +417,19 @@ class RefundExtractSqlTests(unittest.TestCase):
         self.assertEqual(len(transactions), 6)
         self.assertEqual(set(transactions.extract_row_count), {6})
         self.assertIn("feed_date", transactions)
-        report = allocate_refunds(transactions, context, RefundParameters("209910", date(2099, 8, 31)))
+        report = allocate_refunds(transactions, self.extract("context"),
+                                  RefundParameters("209910", date(2099, 8, 31)))
         self.assertEqual(dict(zip(report.cwid, report.total_refund_amount)), {"TEST-1": 50, "TEST-2": 50})
         self.assertEqual(set(report.third_party_review_required_ind), {"Y"})
 
-    def test_historical_tppy_credit_retains_historical_sponsor_attachment(self) -> None:
+    def test_historical_tppy_still_triggers_review_without_historical_attachments(self) -> None:
         self.database.execute("INSERT INTO taismgr.tbbcstu VALUES (2, 101, 'OLD-2', '208080')")
         row = self.extract("context").query("pidm == 2").iloc[0]
-        self.assertEqual(row.sponsor_ids, "TPS-TEST-1")
-        self.assertEqual(row.contract_numbers, "OLD-2")
+        self.assertIsNone(row.sponsor_ids)
+        self.assertIsNone(row.contract_numbers)
+        report = allocate_refunds(self.extract("transactions"), self.extract("context"),
+                                  RefundParameters("209910", date(2099, 8, 31)))
+        self.assertEqual(report.query("cwid == 'TEST-2'").iloc[0].third_party_review_required_ind, "Y")
 
     def test_real_extract_scope_keeps_title_iv_refunds_on_positive_accounts(self) -> None:
         self.database.executemany("INSERT INTO taismgr.tbbdetc VALUES (?, 'Synthetic', ?, ?, 'FA', ?)",
@@ -533,14 +537,14 @@ class RefundExtractSqlTests(unittest.TestCase):
         self.database.execute("UPDATE saturn.spriden SET spriden_last_name = 'Zeta' WHERE spriden_pidm = 101")
         self.database.execute("UPDATE saturn.spriden SET spriden_last_name = 'Alpha' WHERE spriden_pidm = 102")
         self.database.execute("INSERT INTO taismgr.tbbcstu VALUES (1, 101, '0003', '209980')")
-        row = self.extract("context").query("pidm == 1").iloc[0]
+        row = self.extract("context", target_term="209980").query("pidm == 1").iloc[0]
         self.assertEqual(row.sponsor_names, "Zeta | Zeta | Alpha")
         self.assertEqual(row.sponsor_ids, "TPS-TEST-1 | TPS-TEST-1 | TPS-TEST-2")
         self.assertEqual(row.contract_numbers, "0001 | 0003 | 0002")
 
     def test_missing_sponsor_identity_retains_contract_for_review(self) -> None:
         self.database.execute("DELETE FROM saturn.spriden WHERE spriden_pidm = 102")
-        student = self.extract("context").query("pidm == 1")
+        student = self.extract("context", target_term="209980").query("pidm == 1")
         self.assertIn("[Name unavailable]", student.iloc[0].sponsor_names)
         self.assertIn("[ID unavailable]", student.iloc[0].sponsor_ids)
         self.assertEqual(student.iloc[0].contract_numbers, "0001 | 0002")
@@ -625,13 +629,13 @@ class RefundExtractSqlTests(unittest.TestCase):
         self.assertEqual(row.student_address_type, "BI")
         self.assertEqual(row.student_address_review, "UPDATE WORKDAY")
 
-    def test_sponsor_term_follows_calendar_boundaries_not_selected_term(self) -> None:
-        for run_date, term in ((date(2099, 5, 15), "209910"), (date(2099, 5, 16), "209955"),
-                               (date(2099, 7, 15), "209955"), (date(2099, 7, 16), "209980")):
-            with self.subTest(run_date=run_date):
-                frame = self.extract("context", run_date)
-                contracts = frame.query("pidm == 1").iloc[0].contract_numbers
-                self.assertEqual(contracts, "0001 | OLD | 0002" if term == "209910" else "0001 | 0002")
+    def test_sponsor_attachments_follow_selected_term(self) -> None:
+        for term, contracts in (("209910", "OLD"), ("209980", "0001 | 0002"), ("209955", None)):
+            with self.subTest(term=term):
+                frame = self.extract("context", target_term=term)
+                row = frame.query("pidm == 1").iloc[0]
+                self.assertEqual(row.sponsor_attachment_term, term)
+                self.assertEqual(row.contract_numbers, contracts)
 
 
 @dataclass(frozen=True)
@@ -840,7 +844,8 @@ class RefundsPostgresPolicyTests(unittest.TestCase):
 
     def assert_matches_python(self, actual: dict, expected: dict, label: str = "") -> None:
         for column in REPORT_COLUMNS:
-            if column in THIRD_PARTY_COLUMNS and actual["third_party_review_required_ind"] != "Y":
+            if (column in (*THIRD_PARTY_COLUMNS, "third_party_current_term")
+                    and actual["third_party_review_required_ind"] != "Y"):
                 self.assertIsNone(actual[column], f"{label}: {column}")
                 continue
             a, e = actual[column], expected[column]
@@ -877,7 +882,7 @@ class RefundsPostgresPolicyTests(unittest.TestCase):
                 for sheet, amount in (("Direct Deposit", 19.83), ("Refund to Parent", 50.36),
                                       ("Third Party Reviews", 25)):
                     headers, values = book[sheet].values
-                    self.assertEqual(dict(zip(headers, values))["Detail_Code_Refund_Amt"], amount)
+                    self.assertEqual(dict(zip(headers, values))["Refundable Amount"], amount)
                 headers, values = book["Third Party Reviews"].values
                 third_party = dict(zip(headers, values))
                 self.assertEqual(third_party["Sponsor(s)"], "Sponsor One | Sponsor One")
@@ -939,8 +944,8 @@ class RefundsPostgresPolicyTests(unittest.TestCase):
         for row in expected.to_dict("records"):
             self.assert_matches_python(by_cwid[row["cwid"]], row, row["cwid"])
         first = by_cwid["TEST-1"]
-        self.assertEqual(first["sponsor_ids"], "TPS-001 | TPS-001 | [ID unavailable]")
-        self.assertEqual(first["contract_numbers"], "0004 | 0005 | [Number unavailable]")
+        self.assertEqual(first["sponsor_ids"], "TPS-001")
+        self.assertEqual(first["contract_numbers"], "0005")
         self.assertEqual(first["third_party_current_term"], "209980")
         self.assertEqual(first["current_term_tppy_total"], 80)
         self.assertEqual(first["current_term_z0le_total"], 40)
@@ -968,7 +973,7 @@ class RefundsPostgresPolicyTests(unittest.TestCase):
             clearing_final_eligible_date student_address_type student_address_line1
             student_address_line2 student_address_line3 student_address_city
             student_address_state student_address_zip student_address_nation
-            student_check_address_flag balance_sources plus_to_student_status
+            student_check_address_flag balance_sources latest_dc_source plus_to_student_status
             parent_plus_target_term refund_split_status third_party_review_required_ind
             third_party_match_source refund_hold_ind raw_delinquency_code active_ed_ind
             raw_refund_account_ind refund_account_selected_ind fdpl_row_count
@@ -1489,11 +1494,13 @@ class RefundsPostgresPolicyTests(unittest.TestCase):
                     self.assertEqual(row["title_iv_balance_due_note"], "Yes")
             sheets = pd.read_excel(output, sheet_name=None)
             for name, sheet in sheets.items():
-                expected_columns = (
-                    [WORKBOOK_HEADERS.get(column, column) for column in WORKBOOK_COLUMNS
-                     if column not in WORKBOOK_OMITTED_COLUMNS
-                     and (name == "Third Party Reviews" or column not in THIRD_PARTY_COLUMNS)]
+                sponsor_headers = (
+                    [WORKBOOK_HEADERS[column] for column in THIRD_PARTY_COLUMNS]
+                    if name == "Third Party Reviews" else [f"Unnamed: {index}" for index in range(30, 36)]
                 )
+                expected_columns = ([WORKBOOK_HEADERS[column] for column in WORKBOOK_COLUMNS]
+                                    + sponsor_headers
+                                    + [WORKBOOK_HEADERS[column] for column in REFUND_BREAKDOWN_COLUMNS])
                 self.assertEqual(sheet.columns.tolist(), expected_columns)
             sheets = {name: sheet.rename(columns={
                 header: column for column, header in WORKBOOK_HEADERS.items()
@@ -1525,7 +1532,7 @@ class RefundsPostgresPolicyTests(unittest.TestCase):
                 ) for t in transactions]
                 arguments = {key: value for key, value in kwargs.items() if key not in {"expected_rows", "sponsor_context", "progress_reporter"}}
                 if sponsor_context := kwargs.get("sponsor_context"):
-                    current_term = derive_target_term(kwargs.get("run_date", date(2099, 8, 31)))
+                    selected_term = arguments.get("target_term", "209980")
                     names = sponsor_context["sponsor_names"].split(" | ")
                     ids = sponsor_context["sponsor_ids"].split(" | ")
                     contracts = sponsor_context["contract_numbers"].split(" | ")
@@ -1534,7 +1541,7 @@ class RefundsPostgresPolicyTests(unittest.TestCase):
                         for pidm, (sponsor_id, name) in enumerate(zip(ids, names, strict=True), 900)
                     )
                     arguments["sponsor_attachments"] = tuple(
-                        (1, pidm, contract, current_term)
+                        (1, pidm, contract, selected_term)
                         for pidm, contract in enumerate(contracts, 900)
                     )
                 if "run_date" in arguments:
