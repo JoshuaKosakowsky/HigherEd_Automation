@@ -588,6 +588,12 @@ remaining prior-term balance or incomplete balance data. It includes active
 holds and flags unapplied payments for review. The app checks completeness
 before saving. See [balance rules and Insights publishing steps](../../query/AR/holds/README.md#prior-term-nonpayment-review).
 
+In **0.36.0**, choose **Holds — Current-term students with an account balance**
+to export actively registered students with a positive net Banner balance across
+all terms. It picks the current Mines term automatically and includes students
+with CO and other holds. The same [native SQL](../../query/AR/holds/current_term_account_balances.sql)
+runs directly in Insights. See the [report rules](../../query/AR/holds/README.md#current-term-students-with-an-account-balance).
+
 Choose **Holds — Delinquent student accounts** for the delinquency outreach
 review workbook. It needs no term input and exports all-term net balance,
 past-due amount, preferred email/phone, and `Hold`. Any CO record excludes the
