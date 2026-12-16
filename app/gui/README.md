@@ -443,9 +443,8 @@ As of 0.30.25, Pending Items compares raw and adjusted 1621 ending principal
 and calculates variance. As of 0.30.26, a missing FY opening contributes zero
 to the summary beginning and ending principal amounts. Total variance is
 total expected principal minus total GL principal.
-Both Workday draft tabs use the month in D3 for their memos. Monthly draft
-amounts link to **Current Period Activity**. Catch-up amounts link directly to
-the loan details. **CSMF Payable - JR1XXXXXXXXX** debits principal,
+Both Workday draft tabs link to the same amount cells on **Current Period
+Activity** and use D3 for their memos. **CSMF Payable - JR1XXXXXXXXX** debits principal,
 interest, and late charges and credits 2402. **CSMF Receivable - JR1XXXXXXXXX**
 debits 1382 and credits 2402 for the month's receivable amount. Both keep
 the legacy headers and zero-amount rows.

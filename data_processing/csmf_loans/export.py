@@ -40,6 +40,7 @@ AP_COLLECTION_ACCOUNTS = {"1621": "2881", "5909R": "5909R", "8309R": "8309R"}
 CATCH_UP_AP_REVIEW = "Review AP"
 CATCH_UP_AR_REVIEW = "Review AR"
 CATCH_UP_AR = "AR"
+CatchUpRows = dict[str, dict[str, list[tuple[int, Decimal]]]]
 RECORD_AP_LABEL = "Record AP - 2881"
 RECORD_AR_PREFIX = "Record AR - "
 RECORD_AR_LABEL = RECORD_AR_PREFIX + "2881"
@@ -172,12 +173,12 @@ def _catch_up_tag(row: Activity, ap_label: str, ar_credits: set[int], ar_review_
     return None
 
 
-def _catch_up_sum(book: Workbook, project: str, category: str, rows: list[int]) -> str:
-    if not rows:
+def _catch_up_sum(book: Workbook, project: str, category: str, entries: list[tuple[int, Decimal]]) -> str:
+    if not entries:
         return "0"
     loan_sheet = quote_sheetname(f"{LOANS[project]} - {project}")
     spans: list[tuple[int, int]] = []
-    for row in rows:
+    for row, _ in entries:
         if spans and spans[-1][1] + 1 == row:
             spans[-1] = (spans[-1][0], row)
         else:
@@ -185,10 +186,9 @@ def _catch_up_sum(book: Workbook, project: str, category: str, rows: list[int]) 
     terms = [f"{loan_sheet}!$H${first}" + (f":$H${last}" if first != last else "")
              for first, last in spans]
 
-    # The payable credit uses each account's sum twice. Keep long references in
-    # defined formulas so the journal cells stay within Excel's formula limit.
+    # Chunk unusually long lists of references to stay within Excel's formula limit.
     level = 0
-    chunk_size = 20
+    chunk_size = 100
     while len(terms) > chunk_size:
         names = []
         for index in range(0, len(terms), chunk_size):
@@ -199,6 +199,32 @@ def _catch_up_sum(book: Workbook, project: str, category: str, rows: list[int]) 
         terms = names
         level += 1
     return f"SUM({','.join(terms)})"
+
+
+def _write_catch_up_amounts(sheet: Worksheet, catch_up_rows: CatchUpRows) -> None:
+    for row, project in enumerate(RECON_LOAN_ORDER, 7):
+        project_rows = catch_up_rows[project]
+        ap_entries = [project_rows.get(account, []) for account in AP_PAID_ACCOUNTS]
+        if CATCH_UP_AP_REVIEW in project_rows or any(sum(amount for _, amount in rows) < 0 for rows in ap_entries):
+            for column in ("F", "G", "H", "I"):
+                sheet[f"{column}{row}"] = "Review"
+        else:
+            for column, account, entries in zip("FGH", AP_PAID_ACCOUNTS, ap_entries):
+                amount = _catch_up_sum(sheet.parent, project, account, entries)
+                sheet[f"{column}{row}"] = f"=ROUND({amount},2)"
+            sheet[f"I{row}"] = f"=ROUND(SUM(F{row}:H{row}),2)"
+
+        ar_entries = project_rows.get(CATCH_UP_AR, [])
+        if CATCH_UP_AR_REVIEW in project_rows or sum(amount for _, amount in ar_entries) > 0:
+            sheet[f"M{row}"] = "Review"
+        else:
+            amount = _catch_up_sum(sheet.parent, project, CATCH_UP_AR, ar_entries)
+            sheet[f"M{row}"] = f"=ROUND(-{amount},2)"
+
+    for column in "FGHIM":
+        cells = f"{column}7:{column}13"
+        has_review = any(cell.value == "Review" for (cell,) in sheet[cells])
+        sheet[f"{column}14"] = "Review" if has_review else f"=SUM({cells})"
 
 
 def _date_filter(
@@ -312,8 +338,8 @@ def _current_recon_sheet(
             "I6": "Total Due to\nFoundation", "K6": "Adjustments/\nReclass",
             "L6": f"{period}\nLoan Activity (Net)", "M6": "Total Due From\nFoundation",
             "A16": "Beginning Balance = FY opening + 1621 debits - credits dated before the reconciliation month.",
-            "A17": ("Total Due to Foundation adds the month's Payments, Interest, and Late Charges. "
-                    "Total Due From Foundation adds Adjustments/Reclass and Loan Activity (Net)."),
+            "A17": ("Monthly drafts use activity for the reporting month. Catch-up drafts use outstanding FY amounts in F:I and M. "
+                    "K and L show reporting-month activity."),
         })
         summary_merges = ("A5:D5", "F5:I5", "K5:M5")
         summary_amount_columns = (4, 6, 7, 8, 9, 11, 12, 13)
@@ -538,78 +564,52 @@ def _journal_template_header(sheet: Worksheet) -> None:
     sheet["C7"].number_format = JOURNAL_AMOUNT_FORMAT
 
 
-def _payable_draft_sheet(
-    sheet: Worksheet, period_ref: str, catch_up_rows: dict[str, dict[str, list[int]]] | None,
-) -> None:
+def _payable_draft_sheet(sheet: Worksheet, period: Worksheet) -> None:
     _journal_template_header(sheet)
-
+    period_ref = quote_sheetname(period.title)
     for period_row, project in enumerate(RECON_LOAN_ORDER, 7):
         memo = f'="{LOANS[project]} CSMF Payable "&TEXT({period_ref}!$D$3,"mmm")'
-        if catch_up_rows is None:
-            debits = [f"={period_ref}!{column}{period_row}" for column in "FGH"]
-            credit_amount = f"={period_ref}!I{period_row}"
-        elif CATCH_UP_AP_REVIEW in catch_up_rows[project]:
-            debits = ["Review"] * len(AP_PAID_ACCOUNTS)
-            credit_amount = "Review"
-        else:
-            amounts = [f"ROUND({_catch_up_sum(sheet.parent, project, account, catch_up_rows[project].get(account, []))},2)"
-                       for account in AP_PAID_ACCOUNTS]
-            credit_cell = f"C{sheet.max_row + len(AP_PAID_ACCOUNTS) + 1}"
-            debits = [f'=IF({credit_cell}="Review","Review",{amount})' for amount in amounts]
-            terms = ",".join(amounts)
-            credit_amount = f'=IF(MIN({terms})<0,"Review",ROUND(SUM({terms}),2))'
-        for account, amount in zip(AP_PAID_ACCOUNTS, debits):
+        for account, column in zip(AP_PAID_ACCOUNTS, "FGH"):
             debit = _append(sheet, [account, None, None, None, None, None,
                                     PAYABLE_REVENUE_CATEGORIES.get(account), None, project])
-            sheet.cell(debit, 2, amount)
+            sheet.cell(debit, 2, f"={period_ref}!{column}{period_row}")
             sheet.cell(debit, 4, memo)
         credit = _append(sheet, ["2402", None, None, None, None, None, None, None, project])
-        sheet.cell(credit, 3, credit_amount)
+        sheet.cell(credit, 3, f"={period_ref}!I{period_row}")
         sheet.cell(credit, 4, memo)
 
     widths = (16.140625, 11.5703125, 12.28515625, 31, 14.140625, 7.5703125, 7.7109375,
               10.28515625, 9.140625, 9.7109375, 7.7109375, 14.28515625, 23.5703125)
-    _finish_journal_sheet(sheet, 39, widths, catch_up=catch_up_rows is not None)
+    _finish_journal_sheet(sheet, 39, widths, has_review=period["I14"].value == "Review")
     sheet.sheet_view.zoomScale = 130
     sheet.freeze_panes = "A8"
 
 
-def _receivable_draft_sheet(
-    sheet: Worksheet, period_ref: str, catch_up_rows: dict[str, dict[str, list[int]]] | None,
-) -> None:
+def _receivable_draft_sheet(sheet: Worksheet, period: Worksheet) -> None:
     _journal_template_header(sheet)
+    period_ref = quote_sheetname(period.title)
     memo_month = f'TEXT({period_ref}!$D$3,"mmm")'
     for period_row, project in enumerate(RECON_LOAN_ORDER, 7):
         loan = LOANS[project]
         memo_name = "Board" if project == "694513" else loan
-        if catch_up_rows is None:
-            debit_amount = credit_amount = f"={period_ref}!M{period_row}"
-        elif CATCH_UP_AR_REVIEW in catch_up_rows[project]:
-            debit_amount = credit_amount = "Review"
-        else:
-            total = _catch_up_sum(sheet.parent, project, CATCH_UP_AR, catch_up_rows[project].get(CATCH_UP_AR, []))
-            amount = f"ROUND(-{total},2)"
-            debit_amount = f'=IF({amount}<0,"Review",{amount})'
-            credit_amount = f"=B{sheet.max_row + 1}"
+        amount = f"={period_ref}!M{period_row}"
         debit = _append(sheet, ["1382", None, None, None, None, None, None, None, project])
-        sheet.cell(debit, 2, debit_amount)
+        sheet.cell(debit, 2, amount)
         sheet.cell(debit, 4, f'="Req {memo_name} funds for new loans - "&{memo_month}')
         credit = _append(sheet, ["2402", None, None, None, None, None, None, None, project])
-        sheet.cell(credit, 3, credit_amount)
+        sheet.cell(credit, 3, amount)
         sheet.cell(credit, 4, f'="+{memo_name} loan adminstr\'d for CSMF - "&{memo_month}')
     widths = (14.28515625, 11.42578125, 15.5703125, 32.28515625, 9.7109375, 5, 5,
               7, 7, 7, 6, 9.7109375, 19.7109375)
-    _finish_journal_sheet(sheet, 26, widths, catch_up=catch_up_rows is not None)
+    _finish_journal_sheet(sheet, 26, widths, has_review=period["M14"].value == "Review")
     sheet.freeze_panes = "A9"
     sheet["M26"].number_format = "mm-dd-yy"
 
 
-def _finish_journal_sheet(sheet: Worksheet, total: int, widths: tuple[float, ...], *, catch_up: bool = False) -> None:
+def _finish_journal_sheet(sheet: Worksheet, total: int, widths: tuple[float, ...], *, has_review: bool) -> None:
     sheet.cell(total, 1, "Totals:")
     for column, letter in ((2, "B"), (3, "C")):
-        amounts = f"{letter}8:{letter}{total - 1}"
-        sheet.cell(total, column, f'=IF(COUNTIF({amounts},"Review")>0,"Review",SUM({amounts}))'
-                   if catch_up else f"=SUM({amounts})")
+        sheet.cell(total, column, "Review" if has_review else f"=SUM({letter}8:{letter}{total - 1})")
     sheet.cell(total, 12, "Date:")
     for column, width in enumerate(widths, 1):
         sheet.column_dimensions[get_column_letter(column)].width = width
@@ -659,7 +659,7 @@ def build_workbook(
     opening = dict(balances.values)
     subtotal_rows = {}
     detail_rows = {}
-    catch_up_rows = {} if catch_up else None
+    catch_up_rows: CatchUpRows | None = {} if catch_up else None
     for project, loan in LOANS.items():
         if cancellation:
             cancellation.check()
@@ -717,7 +717,7 @@ def build_workbook(
                     tag = _catch_up_tag(row, payable_labels.get(row.source_row, ""), receivable_credits,
                                         receivable_review_rows)
                     if tag is not None:
-                        catch_up_rows[project].setdefault(tag, []).append(output_row)
+                        catch_up_rows[project].setdefault(tag, []).append((output_row, row.adjusted_amount))
             last = sheet.max_row
             detail_rows[project][section] = (first, last)
             total_label = "1382 Totals" if section == "1382" else f"{section_titles[section]} Total"
@@ -807,9 +807,10 @@ def build_workbook(
         cancellation.check()
     _current_recon_sheet(period, activity, subtotal_rows, detail_rows, period_month=period_month)
     _current_recon_sheet(current, activity, subtotal_rows, detail_rows)
-    period_ref = f"'{period.title}'"
-    _payable_draft_sheet(payable, period_ref, catch_up_rows)
-    _receivable_draft_sheet(receivable, period_ref, catch_up_rows)
+    if catch_up_rows is not None:
+        _write_catch_up_amounts(period, catch_up_rows)
+    _payable_draft_sheet(payable, period)
+    _receivable_draft_sheet(receivable, period)
     _journal_lines_sheet(book, activity.source)
     snapshot = book.create_sheet("Opening Balances")
     _append(snapshot, ["Fiscal Year", "Project", "Loan", "Opening Balance", "Last Uploaded/Updated", "Source"])

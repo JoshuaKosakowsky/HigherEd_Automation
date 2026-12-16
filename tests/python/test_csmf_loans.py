@@ -780,8 +780,7 @@ class CsmfTests(unittest.TestCase):
         self.assertEqual(sheet["I14"].value, "=SUM(I7:I13)")
         self.assertEqual(sheet["M14"].value, "=SUM(M7:M13)")
         self.assertEqual(sheet["F20"].value, "=ROUND(D20-E20,2)")
-        self.assertIn("adds the month's Payments, Interest, and Late Charges", sheet["A17"].value)
-        self.assertIn("adds Adjustments/Reclass and Loan Activity (Net)", sheet["A17"].value)
+        self.assertIn("outstanding FY amounts in F:I and M", sheet["A17"].value)
         self.assertTrue(book["Current FY Activity"]["F7"].value.startswith("=SUMIFS("))
         self.assertNotIn("EDATE", book["Current FY Activity"]["N7"].value)
         self.assertEqual(book["Current FY Activity"]["Q7"].value, "=ROUND(-F7,2)")
@@ -1107,38 +1106,60 @@ class CsmfTests(unittest.TestCase):
                     for cell in row:
                         original = monthly[name][cell.coordinate]
                         self.assertEqual(cell.style_id, original.style_id)
-                        if name not in book.sheetnames[:2] or cell.row < 8 or cell.column not in (2, 3):
+                        catch_up_amount = (name == "Current Period Activity" and 7 <= cell.row <= 14
+                                           and cell.column in (6, 7, 8, 9, 13))
+                        draft_total = ((name, cell.row) in {(book.sheetnames[0], 39), (book.sheetnames[1], 26)}
+                                       and cell.column in (2, 3))
+                        if not (catch_up_amount or draft_total):
                             self.assertEqual(cell.value, original.value)
 
         payable = book["CSMF Payable - JR1XXXXXXXXX"]
         receivable = book["CSMF Receivable - JR1XXXXXXXXX"]
         loan = book["Parsons - 694511"]
-        for cell, expected in ((payable["B8"], 150), (payable["B9"], 10), (payable["B10"], 0),
-                               (receivable["B8"], -35)):
+        period = book["Current Period Activity"]
+        for address, expected in (("F7", 150), ("G7", 10), ("H7", 0), ("M7", -35)):
+            cell = period[address]
+            self.assertRegex(cell.value, r"^=ROUND\(-?SUM\(")
             references = re.findall(r"Parsons - 694511'!\$H\$(\d+)(?::\$H\$(\d+))?", cell.value)
             self.assertTrue(references)
             rows = {row for first, last in references for row in range(int(first), int(last or first) + 1)}
             self.assertEqual(sum(loan[f"H{row}"].value for row in rows), expected)
-        self.assertIn('MIN(ROUND(SUM(', payable["C11"].value)
-        self.assertEqual([payable[address].value for address in ("B12", "B13", "B14", "C15")], ["Review"] * 4)
-        self.assertEqual(receivable["C9"].value, "=B8")
-        self.assertEqual([receivable[address].value for address in ("B10", "C11", "B14", "C15")], ["Review"] * 4)
-        self.assertIn('"Review"', payable["B39"].value)
+        self.assertEqual(period["I7"].value, "=ROUND(SUM(F7:H7),2)")
+        self.assertEqual([period[address].value for address in ("F8", "G8", "H8", "I8", "M8", "M10")], ["Review"] * 6)
+        self.assertEqual([payable[cell].value for cell in ("B8", "B9", "B10", "C11")],
+                         [f"='Current Period Activity'!{column}7" for column in "FGHI"])
+        self.assertEqual([receivable[cell].value for cell in ("B8", "C9")], ["='Current Period Activity'!M7"] * 2)
+        self.assertEqual([payable[cell].value for cell in ("B39", "C39")], ["Review"] * 2)
+        self.assertEqual([receivable[cell].value for cell in ("B26", "C26")], ["Review"] * 2)
+
+    def test_catch_up_flags_negative_balances_in_current_period_activity(self):
+        payable_journal = {"day": "2026-10-05", "journal": "AP", "source": "Manual Journal EIB",
+                           "memo": "Parsons CSMF Payable Sep"}
+        self.write_journal([
+            journal_row(account="2881", debit=10, **payable_journal),
+            journal_row(account="2402", debit=None, credit=10, **payable_journal),
+            journal_row(day="2026-10-31", source="SIS", debit=None, credit=5),
+        ])
+        self.run_workflow(run_option=OUTSTANDING_RUN)
+        period = self.workbook()["Current Period Activity"]
+        self.assertEqual([period[cell].value for cell in ("F7", "G7", "H7", "I7", "M7")], ["Review"] * 5)
 
     def test_large_catch_up_uses_defined_formulas_without_adding_cells(self):
         self.write_journal([
             journal_row(debit=None, credit=1, memo=memo)
-            for _ in range(45) for memo in ("Unisa pmt Jul", "Other activity")
+            for _ in range(205) for memo in ("Unisa pmt Jul", "Other activity")
         ])
-        self.run_workflow(run_option=OUTSTANDING_RUN)
+        with patch("data_processing.csmf_loans.export.date") as clock:
+            clock.today.return_value = date(2027, 7, 11)
+            self.run_workflow(run_option=OUTSTANDING_RUN)
         book = self.workbook()
         self.assertEqual(book["Parsons - 694511"].max_column, 8)
         names = [name for name in book.defined_names if name.startswith("CatchUp_694511_2881_")]
         self.assertEqual(len(names), 3)
-        formula = book["CSMF Payable - JR1XXXXXXXXX"]["B8"].value
+        formula = book["Current Period Activity"]["F7"].value
         refs = [row for name in names for row in re.findall(r"'Parsons - 694511'!\$H\$(\d+)",
                                                             book.defined_names[name].attr_text)]
-        self.assertEqual(len(set(refs)), 45)
+        self.assertEqual(len(set(refs)), 205)
         self.assertTrue(all(name in formula for name in names))
 
     def test_foundation_ar_separates_bookings_reclasses_and_receipts(self):

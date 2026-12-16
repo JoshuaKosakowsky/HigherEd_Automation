@@ -226,9 +226,10 @@ selects December 2026 (FY2027 P06), and January 5, 2027 selects December 2026.
 ### Outstanding journal drafts
 
 **Look for any outstanding balance** uses all uploaded periods of the selected
-FY to fill the amount cells on the two draft tabs. The draft formulas reference
-the relevant Adjusted Amount cells on each loan tab. Both options use the
-reporting-month rule for **Current Period Activity**, D3 and the journal memos.
+FY to fill the existing F–I and M amount cells on **Current Period Activity**.
+These cells sum the relevant Adjusted Amounts on each loan tab. Both modes
+use the reporting-month rule for D3, the entries in K and L, and the journal
+memos.
 
 - The payable draft sums posted `Manual Journal` collection credits with a
   memo starting `Unisa pmt` and deducts matched, posted payable debits by ledger
@@ -237,9 +238,9 @@ reporting-month rule for **Current Period Activity**, D3 and the journal memos.
 - The receivable draft adds posted SIS disbursements and reversals and deducts
   posted 1382/2402 bookings and historical 1382/2881 bookings. CashNet receipts
   are part of FY AR activity. The catch-up amount uses the booking itself.
-- A flagged or unposted booking, or a negative remainder, displays **Review**
-  for the affected loan and corresponding journal draft. Prior-year footnotes
-  retain their existing treatment.
+- At export, a flagged or unposted booking, or a negative remainder, marks the
+  affected amount **Review** on Current Period Activity and its journal draft.
+  Prior-year footnotes retain their existing treatment.
 
 For example, posted principal collections of 300 and a posted transfer of
 200 leave 100 to transfer, even if the Foundation payment for the 200 is
@@ -427,7 +428,7 @@ receipt of 55 brings R to -90 and Net AR to zero.
 ### CSMF Payable and Receivable journal drafts
 
 The [December 15 update in issue #44](https://github.com/JoshuaKosakowsky/HigherEd_Automation/issues/44#issuecomment-7748218362)
-links both monthly Workday drafts directly to each loan's row in **Current
+links both Workday drafts directly to each loan's row in **Current
 Period Activity**. The month in the memos follows D3 in both modes.
 The templates keep their ledger row order, worktags, and zero-amount rows.
 
