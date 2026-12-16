@@ -103,7 +103,8 @@ def run_csmf_loans(context: WorkflowContext) -> WorkflowResult:
            if activity.other_account_count else "")
         + (f"{unclassified_count:,} 1621 rows have unclassified sources; review 1621 — Unclassified. "
            if unclassified_count else "")
-        + ("Catch-up drafts use amounts still to book across the uploaded fiscal year. " if catch_up else "")
-        + "The journal drafts use Current Period Activity. Current FY Activity summarizes all uploaded FY activity. "
+        + ("Catch-up drafts use amounts still to book across the uploaded fiscal year. " if catch_up
+           else "The journal drafts use Current Period Activity. ")
+        + "Current FY Activity summarizes all uploaded FY activity. "
         + "AP shows due and paid activity. AR compares net disbursements with CashNet receipts. "
         + "Pending Items compares raw and adjusted 1621 principal.", output)

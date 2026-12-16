@@ -426,9 +426,8 @@ Lines** shows the GA columns and import status with text wrapping turned off.
 amount and provenance. The FY view summarizes all uploaded activity.
 The default **Use current reporting month** option uses the previous month
 on days 1–10 and the current month from day 11. **Look for any outstanding
-balance** checks all uploaded FY activity for collections still to transfer
-and disbursements still to bill, after deducting posted journals. In the
-monthly view, Total Due to Foundation adds the displayed
+balance** changes the journal draft amounts using all uploaded FY activity
+after deducting posted journals. Total Due to Foundation adds the displayed
 month's payments, interest, and late charges. Total Due From Foundation adds
 the month's Adjustments/Reclass and Loan Activity (Net), with disbursements
 shown as positive and reversals as negative. Pending Items uses FY activity
@@ -444,8 +443,9 @@ As of 0.30.25, Pending Items compares raw and adjusted 1621 ending principal
 and calculates variance. As of 0.30.26, a missing FY opening contributes zero
 to the summary beginning and ending principal amounts. Total variance is
 total expected principal minus total GL principal.
-Both Workday draft tabs link to **Current Period Activity** and use the month
-in D3 for their memos. **CSMF Payable - JR1XXXXXXXXX** debits principal,
+Both Workday draft tabs use the month in D3 for their memos. Monthly draft
+amounts link to **Current Period Activity**. Catch-up amounts link directly to
+the loan details. **CSMF Payable - JR1XXXXXXXXX** debits principal,
 interest, and late charges and credits 2402. **CSMF Receivable - JR1XXXXXXXXX**
 debits 1382 and credits 2402 for the month's receivable amount. Both keep
 the legacy headers and zero-amount rows.

@@ -223,15 +223,18 @@ selects December 2026 (FY2027 P06), and January 5, 2027 selects December 2026.
   report month falls outside the uploaded FY, it identifies both fiscal
   years and leaves the period amounts blank.
 
-**Look for any outstanding balance** uses all uploaded periods of the selected
-FY. D3 shows the last included month. The loan tabs add a **Catch-up activity**
-column to show which adjusted amounts feed the Excel formulas on the summary.
+### Outstanding journal drafts
 
-- **Still to Transfer** sums posted `Manual Journal` collection credits with a
+**Look for any outstanding balance** uses all uploaded periods of the selected
+FY to fill the amount cells on the two draft tabs. The draft formulas reference
+the relevant Adjusted Amount cells on each loan tab. Both options use the
+reporting-month rule for **Current Period Activity**, D3 and the journal memos.
+
+- The payable draft sums posted `Manual Journal` collection credits with a
   memo starting `Unisa pmt` and deducts matched, posted payable debits by ledger
   account. A posted 2402 payable is already booked, including when its 2100
   payment is still pending.
-- **Still to Bill** adds posted SIS disbursements and reversals and deducts
+- The receivable draft adds posted SIS disbursements and reversals and deducts
   posted 1382/2402 bookings and historical 1382/2881 bookings. CashNet receipts
   are part of FY AR activity. The catch-up amount uses the booking itself.
 - A flagged or unposted booking, or a negative remainder, displays **Review**
@@ -424,8 +427,8 @@ receipt of 55 brings R to -90 and Net AR to zero.
 ### CSMF Payable and Receivable journal drafts
 
 The [December 15 update in issue #44](https://github.com/JoshuaKosakowsky/HigherEd_Automation/issues/44#issuecomment-7748218362)
-links both Workday drafts directly to each loan's row in **Current Period
-Activity**. The amounts and month in the memos follow the selection in D3.
+links both monthly Workday drafts directly to each loan's row in **Current
+Period Activity**. The month in the memos follows D3 in both modes.
 The templates keep their ledger row order, worktags, and zero-amount rows.
 
 | Draft | Account | Side | Current Period Activity |
@@ -439,9 +442,8 @@ The templates keep their ledger row order, worktags, and zero-amount rows.
 
 Monthly drafts reflect activity for the selected month. Rerunning that
 month after the journal posts shows the same source activity. Catch-up
-drafts use the remaining FY amounts described above, and their memos say
-**Catch-up through** the latest uploaded month. Include the resulting posting
-in the next GA upload so a catch-up rerun deducts it.
+drafts use the remaining FY amounts described above. Include the resulting
+posting in the next GA upload so a catch-up rerun deducts it.
 
 For example, September has collections of 50 principal and 5 interest.
 October has 60 principal, 6 interest and 3 late charges. An October payable

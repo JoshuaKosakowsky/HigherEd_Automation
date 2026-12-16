@@ -3,6 +3,7 @@
 import csv
 import json
 import os
+import re
 import tempfile
 import unittest
 from datetime import date, datetime, timezone
@@ -1089,34 +1090,56 @@ class CsmfTests(unittest.TestCase):
             [*journal_row(account="2402", debit=None, credit=15, **(new_ar | {"project": "694512"})), "Posted"],
             [*journal_row(account="1382", debit=20, **unbalanced), "Posted"],
         ])
-        self.assertIn("Catch-up drafts", self.run_workflow(run_option=OUTSTANDING_RUN).message)
+        monthly_path = self.root / "monthly.xlsx"
+        with patch("data_processing.csmf_loans.export.date") as clock:
+            clock.today.return_value = date(2026, 12, 15)
+            self.run_workflow(output=monthly_path)
+            self.assertIn("Catch-up drafts", self.run_workflow(upload=False, run_option=OUTSTANDING_RUN).message)
+        monthly = self.workbook(monthly_path)
         book = self.workbook()
-        activity = book["Current Period Activity"]
-        self.assertEqual(activity["A2"].value, "FY2027 — Outstanding balances")
-        self.assertEqual(activity["D3"].value, datetime(2026, 11, 1))
-        loan = book["Parsons - 694511"]
-        self.assertEqual(loan["I6"].value, "Catch-up activity")
-        amounts = {}
-        for detail in loan.iter_rows(min_row=10, max_col=9, values_only=True):
-            tag = detail[8]
-            if tag:
-                amounts[tag] = amounts.get(tag, 0) + detail[7]
-        self.assertEqual(amounts, {"AP 2881": 150, "AP 5909R": 10, "AP 8309R": 0,
-                                   "AR already booked": 90, "SIS disbursements/reversals": -125})
-        for project, tags in (("Combined", {"Review AP", "Review AR"}), ("Welch", {"Review AR"})):
-            loan = next(sheet for sheet in book if sheet.title.startswith(f"{project} -"))
-            self.assertTrue(tags.issubset({cell.value for cell in loan["I"]}))
-        self.assertIn("'Parsons - 694511'!I10:I", activity["F7"].value)
-        self.assertIn('"Review AP"', activity["I7"].value)
-        self.assertIn('"Review AR"', activity["M7"].value)
+        self.assertEqual(book.sheetnames, monthly.sheetnames)
+        self.assertEqual(book["Current Period Activity"]["D3"].value, datetime(2026, 12, 1))
+        for name in book.sheetnames:
+            with self.subTest(sheet=name):
+                self.assertEqual(book[name].dimensions, monthly[name].dimensions)
+                self.assertEqual(str(book[name].merged_cells), str(monthly[name].merged_cells))
+                for row in book[name].iter_rows():
+                    for cell in row:
+                        original = monthly[name][cell.coordinate]
+                        self.assertEqual(cell.style_id, original.style_id)
+                        if name not in book.sheetnames[:2] or cell.row < 8 or cell.column not in (2, 3):
+                            self.assertEqual(cell.value, original.value)
+
         payable = book["CSMF Payable - JR1XXXXXXXXX"]
         receivable = book["CSMF Receivable - JR1XXXXXXXXX"]
-        self.assertEqual(payable["C11"].value, "='Current Period Activity'!I7")
-        self.assertIn('!I7="Review"', payable["B8"].value)
-        self.assertEqual(receivable["B8"].value, "='Current Period Activity'!M7")
-        self.assertEqual(receivable["C9"].value, "='Current Period Activity'!M7")
-        self.assertIn("Catch-up through", receivable["D8"].value)
+        loan = book["Parsons - 694511"]
+        for cell, expected in ((payable["B8"], 150), (payable["B9"], 10), (payable["B10"], 0),
+                               (receivable["B8"], -35)):
+            references = re.findall(r"Parsons - 694511'!\$H\$(\d+)(?::\$H\$(\d+))?", cell.value)
+            self.assertTrue(references)
+            rows = {row for first, last in references for row in range(int(first), int(last or first) + 1)}
+            self.assertEqual(sum(loan[f"H{row}"].value for row in rows), expected)
+        self.assertIn('MIN(ROUND(SUM(', payable["C11"].value)
+        self.assertEqual([payable[address].value for address in ("B12", "B13", "B14", "C15")], ["Review"] * 4)
+        self.assertEqual(receivable["C9"].value, "=B8")
+        self.assertEqual([receivable[address].value for address in ("B10", "C11", "B14", "C15")], ["Review"] * 4)
         self.assertIn('"Review"', payable["B39"].value)
+
+    def test_large_catch_up_uses_defined_formulas_without_adding_cells(self):
+        self.write_journal([
+            journal_row(debit=None, credit=1, memo=memo)
+            for _ in range(45) for memo in ("Unisa pmt Jul", "Other activity")
+        ])
+        self.run_workflow(run_option=OUTSTANDING_RUN)
+        book = self.workbook()
+        self.assertEqual(book["Parsons - 694511"].max_column, 8)
+        names = [name for name in book.defined_names if name.startswith("CatchUp_694511_2881_")]
+        self.assertEqual(len(names), 3)
+        formula = book["CSMF Payable - JR1XXXXXXXXX"]["B8"].value
+        refs = [row for name in names for row in re.findall(r"'Parsons - 694511'!\$H\$(\d+)",
+                                                            book.defined_names[name].attr_text)]
+        self.assertEqual(len(set(refs)), 45)
+        self.assertTrue(all(name in formula for name in names))
 
     def test_foundation_ar_separates_bookings_reclasses_and_receipts(self):
         welch = "694514"
