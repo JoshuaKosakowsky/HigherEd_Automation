@@ -404,7 +404,7 @@ and retains its checked cap batching. The new grouped Banner report requires a
 complete count-checked result; use a full combined manual export if capped.
 Existing workstations retain the normal requirements and setup process.
 
-**CSMF Loans — R1** (0.30.0), workflow ID `csmf_loans`, reads **Find Journal
+**CSMF Recon** (0.30.0), workflow ID `csmf_loans`, reads **Find Journal
 Lines - GA** and either a new **Trial Balance** or saved FY opening balances.
 Select one fiscal ending year and include all desired months in the journal
 upload. **Review & run** shows all seven balances, including blanks, and each
@@ -416,10 +416,11 @@ balance. Cached runs do not refresh timestamps. No prior output workbook or
 TEST/PROD selection is used.
 As of 0.30.36, **Save CSMF workbook as** defaults to the current fiscal period
 in shared OneDrive under `GRP-Bursar Office - General\Y-Brswork\External Partners\CSM Foundation`.
-A November 2026 run uses `FY27\P05 - November 2026`. A confirmed run creates
-missing fiscal folders under the synced CSM Foundation folder.
+A November 2026 run uses `FY27\P05 - November 2026` and a filename starting
+with `CSMF_Recon_`. A confirmed run creates missing fiscal folders under
+the synced CSM Foundation folder.
 The workbook opens on **CSMF Payable**, followed by **CSMF Receivable**,
-**Current Period Activity**, **Current FY Recon**, and the seven loan tabs. **Journal
+**Current Period Activity**, **Current FY Activity**, and the seven loan tabs. **Journal
 Lines** shows the GA columns and import status with text wrapping turned off.
 **Opening Balances** is the final tab and captures each project's Trial Balance
 amount and provenance. The FY view summarizes all uploaded activity.
@@ -433,20 +434,18 @@ As of 0.30.5, 1621 SIS debits are Loan Disbursements and SIS credits are Loan
 Reversals. Sources containing Journal are Payments; other 1621 sources remain
 unclassified. As of 0.30.8, Adjusted Amount reverses every debit's sign across
 all accounts and sources, including footnoted payments, and preserves credits.
-Current FY Recon shows Foundation AP and AR due and paid through the report
-month. AP uses matched Workday payable journal entries and
+Current FY Activity shows FY collections, AP activity, net SIS disbursements,
+and CashNet receipts. AP uses matched Workday payable journal entries and
 flags incomplete matches for review. Prior-year items remain footnote only.
 As of 0.30.25, Pending Items compares raw and adjusted 1621 ending principal
 and calculates variance. As of 0.30.26, a missing FY opening contributes zero
 to the summary beginning and ending principal amounts. Total variance is
 total expected principal minus total GL principal.
-**CSMF Payable - JR1XXXXXXXXX** lists draft Workday journal lines by project
-for untransferred principal, interest, and late fees. It uses the legacy
-headers and keeps zero-dollar lines. As of 0.30.29, line memos use the
-calendar month before the workbook is generated.
-As of 0.30.30, **CSMF Receivable - JR1XXXXXXXXX** drafts 1382/2881 journal
-lines for disbursements still to bill. It keeps the legacy headers and
-zero-dollar lines and uses the same previous-month memo rule.
+Both Workday draft tabs link to **Current Period Activity** and use the month
+in D3 for their memos. **CSMF Payable - JR1XXXXXXXXX** debits principal,
+interest, and late charges and credits 2402. **CSMF Receivable - JR1XXXXXXXXX**
+debits 1382 and credits 2402 for the month's receivable amount. Both keep
+the legacy headers and zero-amount rows.
 Notes and sign-off fields are blank for review.
 Existing staff views need the `csmf_loans` grant through Access Management.
 See the [CSMF technical guide](../../data_processing/csmf_loans/README.md) for

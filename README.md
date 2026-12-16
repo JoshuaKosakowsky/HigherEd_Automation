@@ -108,7 +108,7 @@ Detail codes are entered explicitly with no defaults. See the
 [1305 workflow instructions](data_processing/graduate_contract_recon/README.md)
 for matching rules and the permission grant needed in existing shared policies.
 
-**CSMF Loans — R1** (0.30.0) imports Workday journal activity and Trial Balance
+**CSMF Recon** (0.30.0) imports Workday journal activity and Trial Balance
 opening balances into loan worksheets. FY balances are saved on the shared
 Bursar drive and displayed with their individual upload dates before running.
 Partial Trial Balance uploads update only included projects; missing balances
@@ -117,9 +117,9 @@ As of 0.30.5, 1621 SIS rows are Loan Activity (disbursements or reversals), and
 sources containing Journal are Payments; other 1621 sources remain unclassified.
 As of 0.30.8, every debit has its sign flipped in Adjusted Amount, while credits
 retain their source value. The workbook opens on **CSMF Payable**, followed by
-**CSMF Receivable**, **Current Period Activity**, and **Current FY Recon**.
+**CSMF Receivable**, **Current Period Activity**, and **Current FY Activity**.
 Current Period Activity reports the previous month on run days 1–10 and the
-current month from day 11 onward. Current FY Recon summarizes all uploaded FY
+current month from day 11 onward. Current FY Activity summarizes all uploaded FY
 activity. Pending Items compares raw and adjusted 1621 ending principal. See the
 [CSMF technical guide](data_processing/csmf_loans/README.md).
 

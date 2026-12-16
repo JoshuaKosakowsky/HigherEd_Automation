@@ -46,7 +46,7 @@ def _csmf_output() -> Path | str:
         directory = get_csmf_foundation_filing_directory(now.date())
     except MinesPathError:
         return ""
-    return directory / f"CSMF_R1_{now:%Y%m%d_%H%M%S}.xlsx"
+    return directory / f"CSMF_Recon_{now:%Y%m%d_%H%M%S}.xlsx"
 
 
 def _graduate_contract_output() -> Path | str:
@@ -88,8 +88,8 @@ def _defer_runner(service: str, function: str) -> WorkflowRunner:
 
 WORKFLOWS: tuple[WorkflowDefinition, ...] = (
     WorkflowDefinition(
-        workflow_id="csmf_loans", name="CSMF Loans — R1",
-        description="Build Foundation journal drafts, loan worksheets, Current Period Activity, and Current FY Recon.",
+        workflow_id="csmf_loans", name="CSMF Recon",
+        description="Build Foundation journal drafts, loan worksheets, Current Period Activity, and Current FY Activity.",
         category="Accounts Receivable", cancellable=True,
         runner=_defer_runner("csmf_loans", "run_csmf_loans"),
         parameters=(

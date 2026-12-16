@@ -1,4 +1,4 @@
-"""R1 upload orchestration; source systems are never changed."""
+"""Coordinate uploads and workbook generation for CSMF Recon."""
 
 from __future__ import annotations
 
@@ -93,10 +93,11 @@ def run_csmf_loans(context: WorkflowContext) -> WorkflowResult:
         book.close()
     unclassified_count = sum(row.section == "1621" for row in activity.rows)
     return WorkflowResult(True,
-        f"Created CSMF R1 workbook with {len(activity.rows):,} activity rows. "
+        f"Created CSMF Recon workbook with {len(activity.rows):,} activity rows. "
         + (f"{activity.other_account_count:,} rows use unmapped ledger accounts; review Other ledger activity. "
            if activity.other_account_count else "")
         + (f"{unclassified_count:,} 1621 rows have unclassified sources; review 1621 — Unclassified. "
            if unclassified_count else "")
-        + "Current Period Activity summarizes the reconciliation month. Current FY Recon summarizes all uploaded FY activity. "
-        + "AP and AR show due and paid through the report month. Pending Items compares raw and adjusted 1621 principal.", output)
+        + "The journal drafts use Current Period Activity. Current FY Activity summarizes all uploaded FY activity. "
+        + "AP shows due and paid activity. AR compares net disbursements with CashNet receipts. "
+        + "Pending Items compares raw and adjusted 1621 principal.", output)

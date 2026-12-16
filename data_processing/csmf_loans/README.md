@@ -1,6 +1,6 @@
-# CSMF Loans — R1
+# CSMF Recon
 
-Version 0.30.0 introduces `csmf_loans` under Accounts Receivable. R1 reads
+The `csmf_loans` workflow under Accounts Receivable reads
 Workday files, prepares loan activity, and saves FY opening balances. It does
 not complete a reconciliation. The owner confirmed this scope in
 [parent #24](https://github.com/JoshuaKosakowsky/HigherEd_Automation/issues/24),
@@ -13,7 +13,7 @@ and [output #44](https://github.com/JoshuaKosakowsky/HigherEd_Automation/issues/
   follows the previous calendar month, including June's FY when run in July.
 - Upload **Find Journal Lines - GA**, including every month that should appear.
   All source activity comes from this file. Previous outputs are never inputs.
-  R1 handles one FY per run; a relevant line from another FY is reported rather
+  The importer handles one FY per run; a relevant line from another FY is reported rather
   than silently dropped or combined with the wrong opening balance.
 - Upload **Trial Balance** on first use of that FY or when updating any opening
   balances. A file may contain just one project. Otherwise leave this input
@@ -126,7 +126,7 @@ reports their count for review.
 
 The workbook opens on **CSMF Payable - JR1XXXXXXXXX**, followed by
 **CSMF Receivable - JR1XXXXXXXXX**, **Current Period Activity**, and
-**Current FY Recon**. The seven loan worksheets follow in this order:
+**Current FY Activity**. The seven loan worksheets follow in this order:
 
 | Project | Worksheet |
 |---|---|
@@ -151,7 +151,8 @@ left-aligned. See the
   Interest on loans Total (5909R), Late fees on loans Total (8309R), and
   **Record AR - 2881 Total**. The last block starts one blank row below
   the late fees subtotal. It interleaves SIS disbursements and reversals with
-  matched **Record AR - 2881** booking credits in date order. A disbursement of
+  matched **Record AR - 2402** and historical **Record AR - 2881** booking
+  credits in date order. A disbursement of
   100, reversal of 10 and Record AR credit of 90 net to zero in that block.
   For example, 300 in principal, 30 in interest, and 5 in late fees sum to
   335 until matching debits of 300, 30, and 5 bring the subtotal to 0.00.
@@ -203,6 +204,8 @@ selects December 2026 (FY2027 P06), and January 5, 2027 selects December 2026.
   to the FY opening balance. An October SIS debit of 100 against a FY opening
   of 1,000 makes the November beginning balance 1,100.
 - **AP** shows period payments, 5909R interest and 8309R late charges.
+  The interest and late-charge amounts use the collection activity labels
+  and exclude AP transfer offsets.
   **Total Due to Foundation** adds those three displayed amounts for each
   loan. For example, November payments of 20, interest of 9 and late charges
   of 4 produce a total of 33 even when October also had interest.
@@ -219,14 +222,15 @@ selects December 2026 (FY2027 P06), and January 5, 2027 selects December 2026.
   report month falls outside the uploaded FY, it identifies both fiscal
   years and leaves the period amounts blank.
 
-### Current FY Recon
+### Current FY Activity
 
 For 0.30.11, the owner supplied **Current Month Recon** from the existing FY27
 P03 reconciliation as a layout reference. Only that sheet informed the new
 summary. This supersedes the empty-summary scope in
 [output #44](https://github.com/JoshuaKosakowsky/HigherEd_Automation/issues/44).
-**Current FY Recon** summarizes **all uploaded FY activity**, with
-Foundation AP and AR shown as due, paid, and net amounts.
+**Current FY Activity** summarizes **all uploaded FY activity**, with
+Foundation AP shown as due, paid, and net amounts. AR compares net SIS
+disbursements with CashNet receipts.
 As of 0.30.25, Pending Items compares two GA-derived 1621 principal balances.
 An independent GL tie-out remains deferred.
 
@@ -244,24 +248,24 @@ Project contains only the current six-digit worktag. Historical balances,
 notes, names and sign-off dates are never copied from the reference. No
 reference workbook is required at runtime or stored in the repository.
 
-The existing **Current FY Recon** mappings are:
+The existing **Current FY Activity** mappings are:
 
 | Summary field | Live source / calculation |
 |---|---|
 | Unisa Acct | Reference identifier by Project; repeated in Pending Items, with Bruce blank |
 | Beginning Balance | Raw FY opening Amount + all uploaded 1621 debits - all uploaded 1621 credits |
 | Adjustments/Reclass | Existing 1621 — Unclassified Total; only the summary heading changed |
-| FY Loan Activity (Net) | Loan Activity Total, including disbursements and reversals |
+| FY Loan Activity (Net) | SIS disbursements and reversals, excluding both Record AR credit labels |
 | FY Payments | Adjusted Amount for 1621 Payment lines in the Principal block |
 | Net Change in Principal | Sum of Adjustments/Reclass, Loan Activity and Payments (E:G), excluding the opening balance |
-| Interest | Interest on loans Total (5909R) from that loan's own tab |
-| Late Charges | Late fees on loans Total (8309R) from that loan's own tab |
+| Interest | Adjusted Amount for Interest on loans rows (5909R), excluding AP paid — 5909R |
+| Late Charges | Adjusted Amount for Late fees on loans rows (8309R), excluding AP paid — 8309R |
 | Total Interest and Fees | Sum of those two amounts; no separate interest/fee worksheets |
 | AP / Total Due to Foundation (N) | Matched 2402 credits plus untransferred principal payments and interest |
 | AP / Total Paid to Foundation (O) | Matched 2881, 5909R and 8309R debits, negative for normal payments |
 | Net AP (P) | Signed sum of N and O, or Review if either AP amount is under review |
-| AR / Total Due From Foundation (Q) | Regular 1382 debits, positive for a normal booking |
-| AR / Total Paid From Foundation (R) | Regular 1382 credits, negative for a normal receipt |
+| AR / Total Due to Foundation (Q) | Net SIS disbursements and reversals, positive for a net disbursement |
+| AR / Total Due From Foundation (R) | CashNet 1382 activity, negative for a normal receipt |
 | Net AR (S) | Signed sum of Q and R |
 | Pending Items: Expected Ending Principal | Raw FY opening plus raw 1621 debits minus raw 1621 credits through the report month |
 | Pending Items: GL Principal (1621) | Sign-corrected adjusted FY opening and adjusted 1621 detail through the same month |
@@ -271,7 +275,7 @@ In 0.30.13, the owner requested the original headings shown above and raw
 beginning balances in the upper table. In 0.30.15, the owner corrected the
 calculation to **Beginning Balance = raw FY opening + 1621 debits - 1621 credits**.
 The 0.30.14 choice of **all uploaded 1621 activity**, including the reconciliation
-month, still applies to **Current FY Recon**.
+month, still applies to **Current FY Activity**.
 There is no prior-month-only cutoff. The reconciliation month shown above the
 table is the latest Accounting Date month among included loan activity across
 all seven projects and included ledger accounts. It is independent of the run
@@ -349,19 +353,17 @@ to 1,055 and variance to 5, while Expected Ending Principal stays 1,060.
 
 #### Foundation activity
 
-**Total Due From Foundation (Q)** shows amounts booked as 1382 debits.
-**Total Paid From Foundation (R)** shows 1382 credits, including CashNet
-receipts. **Net AR (S)** adds Q and R. Both underlying formulas use the
-existing Debit/Credit and Adjusted Amount columns on the loan tab. The FY view
-uses all uploaded FY activity. Row 14 sums each AR column.
-Prior-year items remain footnote only.
+**Total Due to Foundation (Q)** shows the FY's net SIS disbursements and
+reversals. **Total Due From Foundation (R)** shows only 1382 activity with
+CashNet as the Source. **Net AR (S)** adds Q and R. Row 14 sums the activity
+for all loans. Prior-year 1382 entries remain in the footnotes.
 
-The Welch loan example in the Workday review showed that a 2881 credit can be
-the offset for booking AR on disbursements already made in Banner. On each
-loan tab, 2881 EIB credits that balance 1382 EIB debits in the same journal and
-Accounting Date are labeled **Record AR - 2881**. Only the 1382 side
-contributes to the AR summary. The SIS disbursements
-remain in Loan Activity and the eventual 1382 cash receipt is shown in R.
+A 2402 credit that balances a 1382 debit in the same project, Accounting
+Date, and Manual Journal EIB journal is labeled **Record AR - 2402**.
+Historical 2881 booking credits use **Record AR - 2881**. Both appear
+alongside disbursements and reversals in the combined detail subtotal.
+The AR booking credits are excluded from the 1621 principal formulas,
+and a matched 2402 AR credit is excluded from AP matching.
 
 In 0.30.23 the owner confirmed that a **2402 credit** in a Foundation payable
 journal is due to the Foundation. Its **2881 principal**, **5909R interest**,
@@ -393,64 +395,36 @@ additional late fee of 5. A matching 2402 credit of 335 and debits of 300,
 55 bring N to 390, O stays -335, and the open balance is 55. A CashNet receipt
 whose memo also mentions CSMF and payment still belongs only in AR.
 
-Synthetic acceptance: two SIS disbursements totaling 100 leave Q and R at
-zero until a 100 debit is booked to 1382. The matching 2881 credit is labeled
-**Record AR - 2881**. A CashNet credit of 35 leaves
-Q at 100 and puts -35 in R, giving Net AR of 65. After a further receipt of 65,
-R is -100 and Net AR is zero. Opening-July 1382 and 2100 footnotes are excluded.
-See the open
-[source rules #25](https://github.com/JoshuaKosakowsky/HigherEd_Automation/issues/25)
-and [output #44](https://github.com/JoshuaKosakowsky/HigherEd_Automation/issues/44)
-for the remaining accounting work.
+Synthetic AR example: a 100 SIS disbursement and a 10 reversal put 90 in Q.
+A matching 1382 debit and 2402 credit of 90 record the receivable and leave
+Q at 90. A 35 CashNet receipt puts -35 in R, giving Net AR of 55. A later
+receipt of 55 brings R to -90 and Net AR to zero.
 
-### CSMF Payable journal draft
+### CSMF Payable and Receivable journal drafts
 
-**CSMF Payable - JR1XXXXXXXXX** drafts the Workday journal for collections
-still awaiting transfer. Upload the FY activity through the report month,
-including the source collections and any already-posted payable journals.
-The draft counts credits in 1621, 5909R, and 8309R from **Manual Journal** with
-a line memo beginning `Unisa pmt`. When supplied, **Status** identifies
-posted activity. The draft subtracts matched payable journal debits by
-project and account, using the same journal match as the recon summaries.
-SIS activity, AR reclasses, and other adjustments are outside this draft.
+The [December 15 update in issue #44](https://github.com/JoshuaKosakowsky/HigherEd_Automation/issues/44#issuecomment-7748218362)
+links both Workday drafts directly to each loan's row in **Current Period
+Activity**. The amounts and month in the memos follow the selection in D3.
+The templates keep their ledger row order, worktags, and zero-amount rows.
 
-Each project gets debit lines for its remaining **2881** principal, **5909R**
-interest with **RC 4580**, and **8309R** late fees with **RC 4511**. The
-**2402** credit sums that project's debits. As of 0.30.28, the sheet follows
-the legacy payable header and retains all four lines per project, including
-zero amounts. The bottom row totals both sides. As of 0.30.29, line memos use
-`<Loan> CSMF Payable <Mon>` with the calendar month before the workbook is
-generated. The sheet uses imported GA values, so rerun after a
-posting appears in GA to refresh the draft.
+| Draft | Account | Side | Current Period Activity |
+|---|---|---|---|
+| Payable | 2881 | Debit | F — Payments |
+| Payable | 5909R (RC 4580) | Debit | G — Interest |
+| Payable | 8309R (RC 4511) | Debit | H — Late Charges |
+| Payable | 2402 | Credit | I — Total Due to Foundation |
+| Receivable | 1382 | Debit | M — Total Due From Foundation |
+| Receivable | 2402 | Credit | M — Total Due From Foundation |
 
-Unmatched or unposted payable journals and transfers that exceed verified
-collections mark the amounts for the affected project as **Review**.
-For example, if a September journal transfers August principal 300,
-interest 30, and fees 5, later untransferred collections of principal 110,
-interest 11, and fees 3 produce a 2402 credit of 124 with `Oct` in the memo
-on a November run. After the new journal is posted and included in GA, those
-four lines remain on the draft with zero amounts.
+The drafts reflect activity for the selected month. Rerunning that month
+after the journal posts shows the same source activity. Amounts in other
+months belong to their own draft periods.
 
-### CSMF Receivable journal draft
-
-As of 0.30.30, **CSMF Receivable - JR1XXXXXXXXX** drafts the Workday journal
-for disbursements still to bill to the Foundation. It uses posted SIS 1621
-disbursements less SIS reversals and subtracts amounts already booked in
-balanced, posted 1382 debit and 2881 credit **Manual Journal EIB** entries
-for the same project, Accounting Date, and Journal Number. Prior-year
-footnotes remain separate. CashNet receipts reduce open AR on the recon tabs.
-
-The draft retains the legacy header, unused columns, and two rows per
-project, including zero amounts. The **1382** debit is the amount to bill.
-The **2881** credit links to that debit. Both line memos append the calendar
-month before workbook generation to the legacy text. Unmatched or unposted
-1382 bookings and amounts already booked beyond the net disbursements are
-marked **Review** for the affected project.
-
-For example, 100 in SIS disbursements and 10 in reversals leave 90 to bill.
-After 90 is booked in a matched journal, both draft lines show zero.
-If 200 in disbursements and 25 in reversals follow, the draft shows 175 on
-each side, including after the Foundation pays the earlier 90.
+For example, September has collections of 50 principal and 5 interest.
+October has 60 principal, 6 interest and 3 late charges. An October payable
+draft shows debits of 60, 6 and 3 and a credit of 69. If October also has
+100 in SIS disbursements, 10 in reversals and 3 in unclassified 1621 credits,
+the receivable draft shows a 1382 debit and 2402 credit of 93.
 
 ### Prior fiscal year payment footnote
 

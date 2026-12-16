@@ -133,6 +133,7 @@ class CsmfGuiTests(unittest.TestCase):
 
     def test_registry_and_shared_storage_use_existing_environment_paths(self):
         definition = get_workflow("csmf_loans")
+        self.assertEqual(definition.name, "CSMF Recon")
         self.assertEqual(definition.supported_modes, ())
         self.assertTrue(definition.cancellable)
         self.assertFalse(next(p for p in definition.parameters if p.key == "trial_balance_file").required)
@@ -174,7 +175,7 @@ class CsmfGuiTests(unittest.TestCase):
             page = WorkflowDetailPage(None, get_workflow("csmf_loans"), self.executor, lambda: None)
             self.addCleanup(page.deleteLater)
             self.assertEqual(Path(page.inputs["output_file"].text()),
-                             foundation / "FY26" / "P12 - June 2026" / "CSMF_R1_20260630_235900.xlsx")
+                             foundation / "FY26" / "P12 - June 2026" / "CSMF_Recon_20260630_235900.xlsx")
             page.inputs["journal_file"].setText(str(self.journal))
             page.inputs["trial_balance_file"].setText(str(self.trial))
             for now, period in ((datetime(2026, 7, 1), "P01 - July 2026"),
@@ -185,7 +186,7 @@ class CsmfGuiTests(unittest.TestCase):
                         page._run()
                     self.assertTrue(confirm.called, page.error.text())
                     output = confirm.call_args.args[0].parameters["output_file"]
-                    self.assertEqual(output, foundation / "FY27" / period / f"CSMF_R1_{now:%Y%m%d_%H%M%S}.xlsx")
+                    self.assertEqual(output, foundation / "FY27" / period / f"CSMF_Recon_{now:%Y%m%d_%H%M%S}.xlsx")
         self.assertEqual(list(foundation.iterdir()), [])
 
     def test_output_default_is_blank_without_the_synced_foundation_folder(self):
