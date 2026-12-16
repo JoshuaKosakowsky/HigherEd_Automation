@@ -174,9 +174,10 @@ def _catch_up_tag(row: Activity, ap_label: str, ar_credits: set[int], ar_review_
 
 
 def _catch_up_sum(book: Workbook, project: str, category: str, entries: list[tuple[int, Decimal]]) -> str:
-    if not entries:
-        return "0"
     loan_sheet = quote_sheetname(f"{LOANS[project]} - {project}")
+    if not entries:
+        # H9 is the blank spacer above the loan activity.
+        return f"SUM({loan_sheet}!$H$9)"
     spans: list[tuple[int, int]] = []
     for row, _ in entries:
         if spans and spans[-1][1] + 1 == row:
@@ -239,12 +240,15 @@ def _label_filters(loan_sheet: str, first: int, last: int, criteria: tuple[str, 
     return "".join(f',{loan_sheet}!A{first}:A{last},"{criterion}"' for criterion in criteria)
 
 
+def _activity_range(first: int, last: int) -> tuple[int, int]:
+    # An empty section starts on its subtotal. Use the blank row that follows it.
+    return (first, last) if last >= first else (first + 1, first + 1)
+
+
 def _adjusted_period_activity(
     loan_sheet: str, bounds: tuple[int, int], *, criteria: tuple[str, ...] = (), month_only: bool = False,
 ) -> str:
-    first, last = bounds
-    if last < first:
-        return "0"
+    first, last = _activity_range(*bounds)
     amounts = f"{loan_sheet}!H{first}:H{last}"
     filter_by_label = _label_filters(loan_sheet, first, last, criteria)
     dates = _date_filter(loan_sheet, first, last, NEXT_REPORT_MONTH, from_report_month=month_only)
@@ -278,9 +282,7 @@ def _raw_principal_balance(
     # The 1621 sections are separated by other ledgers on the loan tab.
     terms = [f"{loan_sheet}!F7"]
     for section in PRINCIPAL_SECTIONS:
-        first, last = detail_rows[section]
-        if last < first:
-            continue
+        first, last = _activity_range(*detail_rows[section])
         amounts = f"{loan_sheet}!F{first}:F{last}"
         directions = f"{loan_sheet}!G{first}:G{last}"
         # Payment and Record AR both display 2881 offsets alongside 1621 principal.
@@ -292,9 +294,7 @@ def _raw_principal_balance(
 
 
 def _adjusted_activity(loan_sheet: str, bounds: tuple[int, int], criteria: tuple[str, ...]) -> str:
-    first, last = bounds
-    if last < first:
-        return "0"
+    first, last = _activity_range(*bounds)
     filters = _label_filters(loan_sheet, first, last, criteria)
     return f"SUMIFS({loan_sheet}!H{first}:H{last}{filters})"
 
@@ -399,13 +399,13 @@ def _current_recon_sheet(
             for column, section in ((6, "payment"), (7, "5909R"), (8, "8309R"), (11, "1621")):
                 criteria = PERIOD_LABEL_CRITERIA.get(section, ())
                 amount = _adjusted_period_activity(loan_sheet, detail[section], month_only=True, criteria=criteria)
-                sheet.cell(row, column, f"={amount}" if amount != "0" else 0)
+                sheet.cell(row, column, f"={amount}")
             sheet.cell(row, 9, f"=ROUND(SUM(F{row}:H{row}),2)")
             loan_activity = _adjusted_period_activity(
                 loan_sheet, detail["record_ar"], criteria=PRINCIPAL_LABEL_CRITERIA["record_ar"], month_only=True,
             )
             # In the period AR block, a net disbursement increases the amount due from the Foundation.
-            sheet.cell(row, 12, f"=-{loan_activity}" if loan_activity != "0" else 0)
+            sheet.cell(row, 12, f"=-{loan_activity}")
             sheet.cell(row, 13, f"=ROUND(SUM(K{row}:L{row}),2)")
             expected = _raw_principal_balance(loan_sheet, detail, before=NEXT_REPORT_MONTH)
             adjusted_activity = ",".join(
@@ -431,13 +431,10 @@ def _current_recon_sheet(
             adjusted_activity = f"{payments},{loan_activity},{loan_sheet}!H{totals['1621']}"
             # Net SIS disbursements are positive here. CashNet receipts reduce the AR balance.
             sheet.cell(row, 17, f"=ROUND(-F{row},2)")
-            first_ar, last_ar = detail["1382"]
-            if last_ar < first_ar:
-                sheet.cell(row, 18, 0)
-            else:
-                amounts = f"{loan_sheet}!H{first_ar}:H{last_ar}"
-                sources = f"{loan_sheet}!D{first_ar}:D{last_ar}"
-                sheet.cell(row, 18, f'=ROUND(-SUMIF({sources},"CashNet",{amounts}),2)')
+            first_ar, last_ar = _activity_range(*detail["1382"])
+            amounts = f"{loan_sheet}!H{first_ar}:H{last_ar}"
+            sources = f"{loan_sheet}!D{first_ar}:D{last_ar}"
+            sheet.cell(row, 18, f'=ROUND(-SUMIF({sources},"CashNet",{amounts}),2)')
         adjusted_opening = f"{loan_sheet}!H7"
         sheet.cell(pending, 4, f'=IF({opening}="",0,ROUND({expected},2))')
         sheet.cell(pending, 5, f'=IF({adjusted_opening}="",0,ROUND(-SUM({adjusted_opening},{adjusted_activity}),2))')
@@ -721,10 +718,9 @@ def build_workbook(
             last = sheet.max_row
             detail_rows[project][section] = (first, last)
             total_label = "1382 Totals" if section == "1382" else f"{section_titles[section]} Total"
-            total_row = _append(sheet, [total_label, None, None, None, None, None, None,
-                                        0 if last < first else None])
-            if last >= first:
-                sheet.cell(total_row, 8, f"=SUM(H{first}:H{last})")
+            total_row = _append(sheet, [total_label])
+            sum_first, sum_last = _activity_range(first, last)
+            sheet.cell(total_row, 8, f"=SUM(H{sum_first}:H{sum_last})")
             fill = SECTION_SUBTOTAL_FILLS.get(section, SUBTOTAL_FILL)
             totals[total_row] = fill
             subtotal_rows[project][section] = total_row

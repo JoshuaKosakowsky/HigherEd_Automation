@@ -174,7 +174,8 @@ cells remain blank. The opening subtotal formula stays blank until Adjusted
 Amount contains a number; it does not turn an unknown balance into zero.
 
 Each detail section ends with its own Adjusted Amount subtotal.
-An empty section has a zero subtotal without a placeholder transaction. Each
+An empty section uses the same sum formula against an existing blank row, so
+the subtotal calculates to zero without a placeholder transaction. Each
 configured loan gets a tab even when it has no journal activity. Unknown
 accounts for a configured loan appear in **Other ledger activity — review**
 instead of being lost. Non-configured projects stay in the source tab with
