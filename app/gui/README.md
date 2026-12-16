@@ -424,8 +424,11 @@ The workbook opens on **CSMF Payable**, followed by **CSMF Receivable**,
 Lines** shows the GA columns and import status with text wrapping turned off.
 **Opening Balances** is the final tab and captures each project's Trial Balance
 amount and provenance. The FY view summarizes all uploaded activity.
-Current Period Activity uses the previous month for runs on days 1–10 and the
-current month on day 11 or later. Total Due to Foundation adds the displayed
+The default **Use current reporting month** option uses the previous month
+on days 1–10 and the current month from day 11. **Look for any outstanding
+balance** checks all uploaded FY activity for collections still to transfer
+and disbursements still to bill, after deducting posted journals. In the
+monthly view, Total Due to Foundation adds the displayed
 month's payments, interest, and late charges. Total Due From Foundation adds
 the month's Adjustments/Reclass and Loan Activity (Net), with disbursements
 shown as positive and reversals as negative. Pending Items uses FY activity

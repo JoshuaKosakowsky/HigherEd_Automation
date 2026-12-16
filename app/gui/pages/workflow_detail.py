@@ -9,9 +9,9 @@ from typing import Callable
 
 from PySide6.QtCore import QDate, Qt, QTimer, Signal
 from PySide6.QtWidgets import (
-    QComboBox, QDateEdit, QDialog, QDialogButtonBox, QFormLayout, QHBoxLayout,
+    QButtonGroup, QComboBox, QDateEdit, QDialog, QDialogButtonBox, QFormLayout, QHBoxLayout,
     QFrame, QLineEdit, QMessageBox, QPlainTextEdit,
-    QScrollArea, QSpinBox, QVBoxLayout, QWidget,
+    QRadioButton, QScrollArea, QSpinBox, QVBoxLayout, QWidget,
 )
 
 from app.gui.models import (
@@ -26,6 +26,23 @@ from app.gui.services.parameters import parse_parameters
 from app.gui.services.system import open_path
 from app.gui.theme import button, card, label
 from shared.mines_paths import MinesPathError
+
+
+class ChoiceInput(QWidget):
+    def __init__(self, parameter: ParameterDefinition) -> None:
+        super().__init__()
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        self.options = QButtonGroup(self)
+        for choice in parameter.choices:
+            option = QRadioButton(choice)
+            self.options.addButton(option)
+            layout.addWidget(option)
+            option.setChecked(choice == parameter.default)
+
+    def text(self) -> str:
+        selected = self.options.checkedButton()
+        return selected.text() if selected is not None else ""
 
 
 class WorkflowDetailPage(QScrollArea):
@@ -146,6 +163,9 @@ class WorkflowDetailPage(QScrollArea):
                 control.setCalendarPopup(True)
                 control.setDisplayFormat("yyyy-MM-dd")
                 field_label.setBuddy(control)
+            elif parameter.kind == ParameterKind.CHOICE:
+                control = ChoiceInput(parameter)
+                field_label.setBuddy(control.options.buttons()[0])
             else:
                 control = QLineEdit(str(parameter.default) if parameter.default is not None else "")
                 field_label.setBuddy(control)

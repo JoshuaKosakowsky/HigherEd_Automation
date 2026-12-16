@@ -7,6 +7,7 @@ from pathlib import Path
 
 from app.gui import APP_VERSION
 from app.gui.models import WorkflowContext, WorkflowResult
+from data_processing.csmf_loans import MONTHLY_RUN, OUTSTANDING_RUN
 from data_processing.csmf_loans.balances import (
     BalanceSelection, BalanceStore, file_digest, prepare_opening_balances,
 )
@@ -44,6 +45,10 @@ def _ensure_shared_output_folder(output: Path) -> None:
 def run_csmf_loans(context: WorkflowContext) -> WorkflowResult:
     if context.mode is not None:
         raise ValueError("CSMF uploads do not use TEST or PROD.")
+    run_option = context.parameters.get("run_option", MONTHLY_RUN)
+    if run_option not in (MONTHLY_RUN, OUTSTANDING_RUN):
+        raise ValueError("Choose an available Current Period Activity option.")
+    catch_up = run_option == OUTSTANDING_RUN
     year = validate_fiscal_year(context.parameters["fiscal_year"])
     journal_path = Path(context.parameters["journal_file"])
     trial_path = Path(context.parameters["trial_balance_file"]) if context.parameters.get("trial_balance_file") else None
@@ -66,7 +71,7 @@ def run_csmf_loans(context: WorkflowContext) -> WorkflowResult:
     activity = prepare_activity(journal, year)
     context.progress.report("Building loan worksheets")
     book = build_workbook(activity, selection.balances, app_version=APP_VERSION,
-                          cancellation=context.cancellation)
+                          cancellation=context.cancellation, catch_up=catch_up)
     store = BalanceStore(year)
 
     def publish() -> None:
@@ -98,6 +103,7 @@ def run_csmf_loans(context: WorkflowContext) -> WorkflowResult:
            if activity.other_account_count else "")
         + (f"{unclassified_count:,} 1621 rows have unclassified sources; review 1621 — Unclassified. "
            if unclassified_count else "")
+        + ("Catch-up drafts use amounts still to book across the uploaded fiscal year. " if catch_up else "")
         + "The journal drafts use Current Period Activity. Current FY Activity summarizes all uploaded FY activity. "
         + "AP shows due and paid activity. AR compares net disbursements with CashNet receipts. "
         + "Pending Items compares raw and adjusted 1621 principal.", output)

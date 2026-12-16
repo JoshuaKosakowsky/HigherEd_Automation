@@ -195,7 +195,8 @@ and source filename, including those retained from older Trial Balance uploads.
 
 ### Current Period Activity
 
-The local run date selects the reporting month in **D3**. Days 1–10 select
+The default **Use current reporting month** option uses the local run date
+to select the reporting month in **D3**. Days 1–10 select
 the previous calendar month. Day 11 onward selects the current month. For
 example, December 8, 2026 selects November 2026 (FY2027 P05), December 11
 selects December 2026 (FY2027 P06), and January 5, 2027 selects December 2026.
@@ -221,6 +222,26 @@ selects December 2026 (FY2027 P06), and January 5, 2027 selects December 2026.
   The tab identifies a selected period with no uploaded activity. If the
   report month falls outside the uploaded FY, it identifies both fiscal
   years and leaves the period amounts blank.
+
+**Look for any outstanding balance** uses all uploaded periods of the selected
+FY. D3 shows the last included month. The loan tabs add a **Catch-up activity**
+column to show which adjusted amounts feed the Excel formulas on the summary.
+
+- **Still to Transfer** sums posted `Manual Journal` collection credits with a
+  memo starting `Unisa pmt` and deducts matched, posted payable debits by ledger
+  account. A posted 2402 payable is already booked, including when its 2100
+  payment is still pending.
+- **Still to Bill** adds posted SIS disbursements and reversals and deducts
+  posted 1382/2402 bookings and historical 1382/2881 bookings. CashNet receipts
+  are part of FY AR activity. The catch-up amount uses the booking itself.
+- A flagged or unposted booking, or a negative remainder, displays **Review**
+  for the affected loan and corresponding journal draft. Prior-year footnotes
+  retain their existing treatment.
+
+For example, posted principal collections of 300 and a posted transfer of
+200 leave 100 to transfer, even if the Foundation payment for the 200 is
+pending. SIS disbursements of 135 and reversals of 10, with 90 already booked
+as AR, leave 35 to bill.
 
 ### Current FY Activity
 
@@ -416,9 +437,11 @@ The templates keep their ledger row order, worktags, and zero-amount rows.
 | Receivable | 1382 | Debit | M — Total Due From Foundation |
 | Receivable | 2402 | Credit | M — Total Due From Foundation |
 
-The drafts reflect activity for the selected month. Rerunning that month
-after the journal posts shows the same source activity. Amounts in other
-months belong to their own draft periods.
+Monthly drafts reflect activity for the selected month. Rerunning that
+month after the journal posts shows the same source activity. Catch-up
+drafts use the remaining FY amounts described above, and their memos say
+**Catch-up through** the latest uploaded month. Include the resulting posting
+in the next GA upload so a catch-up rerun deducts it.
 
 For example, September has collections of 50 principal and 5 interest.
 October has 60 principal, 6 interest and 3 late charges. An October payable

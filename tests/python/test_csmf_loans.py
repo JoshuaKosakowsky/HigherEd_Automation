@@ -14,6 +14,7 @@ from openpyxl import Workbook, load_workbook
 
 from app.gui.models import WorkflowContext, WorkflowMode
 from app.gui.services.csmf_loans import run_csmf_loans
+from data_processing.csmf_loans import MONTHLY_RUN, OUTSTANDING_RUN
 from data_processing.csmf_loans.balances import BalanceStore, balance_summary, prepare_opening_balances
 from data_processing.csmf_loans.sources import (
     LOANS, opening_values, prepare_activity, project_number, read_journal, read_trial_balance,
@@ -96,11 +97,12 @@ class CsmfTests(unittest.TestCase):
     def selection(self, now=JULY):
         return prepare_opening_balances(2027, self.trial, now=now)
 
-    def run_workflow(self, selection=None, upload=True, cancellation=None, output=None):
+    def run_workflow(self, selection=None, upload=True, cancellation=None, output=None, run_option=MONTHLY_RUN):
         return run_csmf_loans(WorkflowContext("csmf_loans", {
             "fiscal_year": 2027, "journal_file": self.journal,
             "trial_balance_file": self.trial if upload else None,
             "output_file": output or self.output,
+            "run_option": run_option,
             **({"_opening_balances": selection} if selection is not None else {}),
         }, cancellation=cancellation))
 
@@ -1054,6 +1056,67 @@ class CsmfTests(unittest.TestCase):
             self.assertEqual([line[6] for line in lines], [None, "4580", "4511", None])
             self.assertEqual([line[8] for line in lines], [project] * 4)
         self.assertEqual([c.value for c in sheet[39][:3]], ["Totals:", "=SUM(B8:B38)", "=SUM(C8:C38)"])
+
+    def test_catch_up_drafts_link_to_posted_balances_and_report_incomplete_journals(self):
+        posted_ap = {"day": "2026-10-05", "journal": "AP", "source": "Manual Journal EIB",
+                     "memo": "Parsons CSMF Payable Sep"}
+        old_ar = {"day": "2026-09-15", "journal": "OLD-AR", "source": "Manual Journal EIB"}
+        new_ar = {"day": "2026-10-06", "journal": "NEW-AR", "source": "Manual Journal EIB"}
+        pending = posted_ap | {"project": "694512", "journal": "PENDING"}
+        unbalanced = new_ar | {"project": "694514", "journal": "UNBALANCED"}
+        write_csv(self.journal, JOURNAL_HEADERS + ["Status"], [
+            [*journal_row(day="2026-09-30", debit=None, credit=300, memo="Unisa pmt Sep"), "Posted"],
+            [*journal_row(account="5909R", day="2026-09-30", debit=None, credit=30,
+                          memo="Unisa pmt Sep"), "Posted"],
+            [*journal_row(account="8309R", day="2026-09-30", debit=None, credit=5,
+                          memo="Unisa pmt Sep"), "Posted"],
+            [*journal_row(day="2026-11-30", debit=None, credit=50, memo="Unisa pmt Nov"), "Posted"],
+            [*journal_row(day="2026-11-30", debit=None, credit=90, memo="Unisa pmt Nov"), "In Progress"],
+            [*journal_row(account="2881", debit=200, **posted_ap), "Posted"],
+            [*journal_row(account="5909R", debit=20, **posted_ap), "Posted"],
+            [*journal_row(account="8309R", debit=5, **posted_ap), "Posted"],
+            [*journal_row(account="2402", debit=None, credit=225, **posted_ap), "Posted"],
+            [*journal_row(source="SIS", day="2026-08-30", debit=135), "Posted"],
+            [*journal_row(source="SIS", day="2026-08-31", debit=None, credit=10), "Posted"],
+            [*journal_row(account="1382", debit=40, **old_ar), "Posted"],
+            [*journal_row(account="2881", debit=None, credit=40, **old_ar), "Posted"],
+            [*journal_row(account="1382", debit=50, **new_ar), "Posted"],
+            [*journal_row(account="2402", debit=None, credit=50, **new_ar), "Posted"],
+            [*journal_row(account="1382", day="2026-11-30", source="CashNet", debit=None, credit=10), "Posted"],
+            [*journal_row(account="2881", debit=15, **pending), "Posted"],
+            [*journal_row(account="2402", debit=None, credit=15, **pending), "In Progress"],
+            [*journal_row(account="1382", debit=15, **(new_ar | {"project": "694512"})), "In Progress"],
+            [*journal_row(account="2402", debit=None, credit=15, **(new_ar | {"project": "694512"})), "Posted"],
+            [*journal_row(account="1382", debit=20, **unbalanced), "Posted"],
+        ])
+        self.assertIn("Catch-up drafts", self.run_workflow(run_option=OUTSTANDING_RUN).message)
+        book = self.workbook()
+        activity = book["Current Period Activity"]
+        self.assertEqual(activity["A2"].value, "FY2027 — Outstanding balances")
+        self.assertEqual(activity["D3"].value, datetime(2026, 11, 1))
+        loan = book["Parsons - 694511"]
+        self.assertEqual(loan["I6"].value, "Catch-up activity")
+        amounts = {}
+        for detail in loan.iter_rows(min_row=10, max_col=9, values_only=True):
+            tag = detail[8]
+            if tag:
+                amounts[tag] = amounts.get(tag, 0) + detail[7]
+        self.assertEqual(amounts, {"AP 2881": 150, "AP 5909R": 10, "AP 8309R": 0,
+                                   "AR already booked": 90, "SIS disbursements/reversals": -125})
+        for project, tags in (("Combined", {"Review AP", "Review AR"}), ("Welch", {"Review AR"})):
+            loan = next(sheet for sheet in book if sheet.title.startswith(f"{project} -"))
+            self.assertTrue(tags.issubset({cell.value for cell in loan["I"]}))
+        self.assertIn("'Parsons - 694511'!I10:I", activity["F7"].value)
+        self.assertIn('"Review AP"', activity["I7"].value)
+        self.assertIn('"Review AR"', activity["M7"].value)
+        payable = book["CSMF Payable - JR1XXXXXXXXX"]
+        receivable = book["CSMF Receivable - JR1XXXXXXXXX"]
+        self.assertEqual(payable["C11"].value, "='Current Period Activity'!I7")
+        self.assertIn('!I7="Review"', payable["B8"].value)
+        self.assertEqual(receivable["B8"].value, "='Current Period Activity'!M7")
+        self.assertEqual(receivable["C9"].value, "='Current Period Activity'!M7")
+        self.assertIn("Catch-up through", receivable["D8"].value)
+        self.assertIn('"Review"', payable["B39"].value)
 
     def test_foundation_ar_separates_bookings_reclasses_and_receipts(self):
         welch = "694514"

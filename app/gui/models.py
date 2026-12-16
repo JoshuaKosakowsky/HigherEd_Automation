@@ -34,6 +34,7 @@ class ParameterKind(str, Enum):
     OUTPUT_FILE = "output_file"
     PERCENT = "percent"
     NAME_LIST = "name_list"
+    CHOICE = "choice"
 
 
 @dataclass(frozen=True)
@@ -50,6 +51,7 @@ class ParameterDefinition:
     default_extension: str = ""
     default_factory: Callable[[], Any] | None = field(default=None, repr=False)
     report_settings: tuple[tuple[str, str], ...] = ()
+    choices: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)

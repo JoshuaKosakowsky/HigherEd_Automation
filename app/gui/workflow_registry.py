@@ -6,6 +6,7 @@ from datetime import datetime, date, timedelta
 from importlib import import_module
 from pathlib import Path
 
+from data_processing.csmf_loans import MONTHLY_RUN, OUTSTANDING_RUN
 from data_processing.population_testing.config import (
     DEFAULT_INPUT_FILE,
     DEFAULT_OUTPUT_FILE,
@@ -93,6 +94,8 @@ WORKFLOWS: tuple[WorkflowDefinition, ...] = (
         category="Accounts Receivable", cancellable=True,
         runner=_defer_runner("csmf_loans", "run_csmf_loans"),
         parameters=(
+            ParameterDefinition(key="run_option", label="Current Period Activity", kind=ParameterKind.CHOICE,
+                default=MONTHLY_RUN, choices=(MONTHLY_RUN, OUTSTANDING_RUN)),
             ParameterDefinition(key="fiscal_year", label="Fiscal year (ending year)", kind=ParameterKind.INTEGER,
                 minimum=1900, maximum=9998,
                 default_factory=lambda: _previous_month_end().year + (_previous_month_end().month >= 7),

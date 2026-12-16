@@ -16,6 +16,7 @@ from app.gui.models import WorkflowContext, WorkflowResult
 from app.gui.pages.workflow_detail import WorkflowDetailPage
 from app.gui.services.execution import WorkflowExecutor
 from app.gui.workflow_registry import get_workflow
+from data_processing.csmf_loans import MONTHLY_RUN, OUTSTANDING_RUN
 from data_processing.csmf_loans.balances import BalanceStore, prepare_opening_balances
 from data_processing.csmf_loans.sources import LOANS
 from shared.mines_paths import MinesPathError, get_shared_csmf_balances_directory
@@ -55,6 +56,16 @@ class CsmfGuiTests(unittest.TestCase):
             self.page._run()
         confirm.assert_not_called(); run.assert_not_called()
         self.assertIn("Upload Trial Balance", self.page.error.text())
+
+    def test_run_choice_defaults_to_monthly_and_passes_catch_up_to_review(self):
+        self.assertEqual(self.page._parse_parameters()["run_option"], MONTHLY_RUN)
+        self.page.inputs["trial_balance_file"].setText(str(self.trial))
+        monthly, catch_up = self.page.inputs["run_option"].options.buttons()
+        catch_up.click()
+        self.assertFalse(monthly.isChecked())
+        with patch.object(self.page, "_confirm", return_value=False) as confirm:
+            self.page._run()
+        self.assertEqual(confirm.call_args.args[0].parameters["run_option"], OUTSTANDING_RUN)
 
     def test_first_upload_is_previewed_without_saving_on_cancel(self):
         self.page.inputs["trial_balance_file"].setText(str(self.trial))
