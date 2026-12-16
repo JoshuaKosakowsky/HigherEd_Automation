@@ -139,9 +139,10 @@ The workbook opens on **CSMF Payable - JR1XXXXXXXXX**, followed by
 | 694521 | Pearson - 694521 |
 
 Rows 1–6 contain the report and column headers and stay visible when scrolling
-down. All columns scroll horizontally. The Period field in row 4 shows
-**Activity through Pxx** using the latest uploaded Accounting Date for that
-loan, or **No activity** when the loan has no imported journal lines.
+down. All columns scroll horizontally. The Period value in B4 shows the
+same **Activity through Pxx** on all seven loan tabs, based on the latest
+Accounting Date in the GA upload for the selected FY. A loan with only
+prior-year footnotes shows the same upload period as the other loans.
 Row 7 is the FY opening balance,
 row 8 its subtotal, and row 9 is blank. The group and section headings are
 left-aligned. See the
@@ -199,11 +200,19 @@ and source filename, including those retained from older Trial Balance uploads.
 
 ### Current Period Activity
 
-The default **Use current reporting month** option uses the local run date
-to select the reporting month in **D3**. Days 1–10 select
-the previous calendar month. Day 11 onward selects the current month. For
-example, December 8, 2026 selects November 2026 (FY2027 P05), December 11
-selects December 2026 (FY2027 P06), and January 5, 2027 selects December 2026.
+The default **Use current reporting month** option uses the UTC run date
+to select the reporting month. Days 1–10 select the previous calendar month.
+Day 11 onward selects the current month. For example, at 00:15 UTC on
+December 11, 2026, **A2** shows **P06 — December 2026** and **D3** shows
+**December 2026**, even where the local date is still December 10.
+
+**Look for any outstanding balance** uses the latest valid Accounting Date
+in the GA upload for the selected FY. Both **A2** and **D3** display its month
+and year. For example, if the latest uploaded date is November 30, 2026, a
+December run displays **November 2026** in catch-up mode, and every loan
+tab shows **Activity through P05** in both modes. Rows excluded from the
+reconciliation can establish the upload period for that FY. See the
+[December 16 date request in issue #44](https://github.com/JoshuaKosakowsky/HigherEd_Automation/issues/44#issuecomment-7781061250).
 
 - **Loan Balance** adds raw 1621 debits minus credits before the selected month
   to the FY opening balance. An October SIS debit of 100 against a FY opening
@@ -233,9 +242,8 @@ selects December 2026 (FY2027 P06), and January 5, 2027 selects December 2026.
 
 **Look for any outstanding balance** uses all uploaded periods of the selected
 FY to fill the existing F–I and M amount cells on **Current Period Activity**.
-These cells sum the relevant Adjusted Amounts on each loan tab. Both modes
-use the reporting-month rule for D3, the entries in K and L, and the journal
-memos.
+These cells sum the relevant Adjusted Amounts on each loan tab. The entries
+in K and L and the journal draft memos follow the reporting month in D3.
 
 - The payable draft sums posted `Manual Journal` collection credits with a
   memo starting `Unisa pmt` and deducts matched, posted payable debits by ledger

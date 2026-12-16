@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 from collections import defaultdict
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 from math import ceil
 
@@ -301,7 +301,7 @@ def _adjusted_activity(loan_sheet: str, bounds: tuple[int, int], criteria: tuple
 
 def _current_recon_sheet(
     sheet: Worksheet, activity: LoanActivity, subtotal_rows: dict[str, dict[str, int]],
-    detail_rows: dict[str, dict[str, tuple[int, int]]], *, period_month: date | None = None,
+    detail_rows: dict[str, dict[str, tuple[int, int]]], *, period_month: date | None = None, catch_up: bool = False,
 ) -> None:
     """Write either the reporting-month summary or the full uploaded FY summary."""
     period_view = period_month is not None
@@ -334,11 +334,12 @@ def _current_recon_sheet(
     if period_view:
         report_year, period, _ = fiscal_scope(month)
         has_matching_year = report_year == activity.fiscal_year
-        sheet["A2"] = f"{period} — {month:%B %Y}"
+        sheet["A2"] = f"{month:%B %Y}" if catch_up else f"{period} — {month:%B %Y}"
         if not has_matching_year:
             sheet["H2"] = f"{period} (FY{report_year}) is outside uploaded {scope}."
         elif period not in activity.periods:
-            sheet["H2"] = f"No uploaded activity for {period}."
+            label = "included loan" if catch_up else "uploaded"
+            sheet["H2"] = f"No {label} activity for {period}."
         else:
             sheet["H2"] = f"Included period: {period}"
         labels.update({
@@ -651,10 +652,15 @@ def build_workbook(
     activity: LoanActivity, balances: OpeningBalances, *, app_version: str,
     cancellation: CancellationToken | None = None, catch_up: bool = False,
 ) -> Workbook:
-    run_date = date.today()
-    month_start = run_date.replace(day=1)
-    previous_month_end = month_start - timedelta(days=1)
-    period_month = previous_month_end.replace(day=1) if run_date.day <= 10 else month_start
+    if catch_up:
+        period_month = activity.latest_upload_date.replace(day=1)
+    else:
+        run_date = datetime.now(timezone.utc).date()
+        period_month = run_date.replace(day=1)
+        if run_date.day <= 10:
+            period_month = (period_month - timedelta(days=1)).replace(day=1)
+    _, upload_period, _ = fiscal_scope(activity.latest_upload_date)
+    period_label = f"Activity through {upload_period}"
     book = Workbook()
     payable = book.active
     payable.title = PAYABLE_SHEET_NAME
@@ -671,8 +677,6 @@ def build_workbook(
         if cancellation:
             cancellation.check()
         loan_rows = [row for row in activity.rows if row.project == project]
-        latest = max((row.day for row in loan_rows), default=None)
-        period_label = f"Activity through {fiscal_scope(latest)[1]}" if latest is not None else "No activity"
         sheet = book.create_sheet(f"{loan} - {project}")
         sheet.sheet_view.showGridLines = False
         sheet.freeze_panes = "A7"
@@ -814,7 +818,7 @@ def build_workbook(
         sheet.page_setup.fitToHeight = 0
     if cancellation:
         cancellation.check()
-    _current_recon_sheet(period, activity, subtotal_rows, detail_rows, period_month=period_month)
+    _current_recon_sheet(period, activity, subtotal_rows, detail_rows, period_month=period_month, catch_up=catch_up)
     _current_recon_sheet(current, activity, subtotal_rows, detail_rows)
     if catch_up_rows is not None:
         _write_catch_up_amounts(period, catch_up_rows)

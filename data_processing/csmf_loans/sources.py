@@ -145,6 +145,7 @@ class LoanActivity:
     source: SourceData
     periods: tuple[str, ...]
     other_account_count: int
+    latest_upload_date: date
 
 
 def prepare_activity(source: SourceData, fiscal_year: int) -> LoanActivity:
@@ -153,10 +154,20 @@ def prepare_activity(source: SourceData, fiscal_year: int) -> LoanActivity:
     rows = []
     periods = set()
     other_count = 0
+    latest_upload_date = date(fiscal_year - 1, 7, 1)
+    next_fy_start = date(fiscal_year, 7, 1)
     for number, row in source.rows:
         if not any(text(value) for value in row):
             source.dispositions[number] = "Blank row"
             continue
+        # Upload coverage includes dated rows in this FY even if they do not
+        # contribute to the reconciliation. Validate dates on included rows only.
+        try:
+            day = parse_date(source.value(row, "date"))
+        except (ValueError, TypeError, OverflowError):
+            day = None
+        if day is not None and latest_upload_date < day < next_fy_start:
+            latest_upload_date = day
         try:
             project = project_number(source.value(row, "project"))
         except ValueError as error:
@@ -171,9 +182,7 @@ def prepare_activity(source: SourceData, fiscal_year: int) -> LoanActivity:
         if account in IGNORED_ACCOUNTS:
             source.dispositions[number] = "Excluded ledger account " + account
             continue
-        try:
-            day = parse_date(source.value(row, "date"))
-        except (ValueError, TypeError, OverflowError):
+        if day is None:
             raise ValueError(f"Journal row {number}: invalid Accounting Date.") from None
         year, period, _ = fiscal_scope(day)
         if year != fiscal_year:
@@ -222,4 +231,4 @@ def prepare_activity(source: SourceData, fiscal_year: int) -> LoanActivity:
     if not rows:
         raise ValueError("No loan activity was found for the configured projects and included accounts.")
     rows.sort(key=lambda row: (-row.day.toordinal(), row.journal, row.source_row))
-    return LoanActivity(fiscal_year, tuple(rows), source, tuple(sorted(periods)), other_count)
+    return LoanActivity(fiscal_year, tuple(rows), source, tuple(sorted(periods)), other_count, latest_upload_date)

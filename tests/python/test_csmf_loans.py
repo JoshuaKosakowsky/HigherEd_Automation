@@ -698,7 +698,7 @@ class CsmfTests(unittest.TestCase):
         self.assertIn("0.00", book["Parsons - 694511"]["F12"].number_format)
         self.assertEqual(book["Combined - 694512"]["H7"].value, -1001)
 
-    def test_current_period_activity_uses_run_date_with_year_boundaries_and_missing_periods(self):
+    def test_current_period_activity_uses_utc_with_year_boundaries_and_missing_periods(self):
         self.write_journal([journal_row(day="2026-11-15"), journal_row(day="2026-12-01")])
         for run_date, month, period_label in (
             (date(2026, 12, 1), datetime(2026, 11, 1), "Included period: P05"),
@@ -711,9 +711,11 @@ class CsmfTests(unittest.TestCase):
         ):
             with self.subTest(run_date=run_date):
                 output = self.root / f"{run_date}.xlsx"
-                with patch("data_processing.csmf_loans.export.date") as clock:
-                    clock.today.return_value = run_date
+                with patch("data_processing.csmf_loans.export.datetime") as clock:
+                    clock.now.return_value = datetime(run_date.year, run_date.month, run_date.day, 0, 15,
+                                                      tzinfo=timezone.utc)
                     self.run_workflow(output=output)
+                    clock.now.assert_called_once_with(timezone.utc)
                 book = self.workbook(output)
                 sheet = book["Current Period Activity"]
                 self.assertEqual(sheet["D3"].value, month)
@@ -724,24 +726,34 @@ class CsmfTests(unittest.TestCase):
                     for cell in ("D7", "F7", "I14", "M7", "D20", "F20", "G20", "D27", "F27", "G27"):
                         self.assertIsNone(sheet[cell].value)
 
-    def test_loan_period_labels_use_each_loans_latest_accounting_date(self):
+    def test_upload_date_sets_every_loan_period_and_the_catch_up_month(self):
         self.write_journal([
             journal_row(day="2027-01-15"),
             journal_row(day="2026-12-15"),
             journal_row(project="694512", day="2026-09-30"),
-            journal_row(project="694512", day="2027-03-01", account="1021"),
-            journal_row(project="694514", day="2026-07-31", account="2100", source="Supplier Invoice Payment"),
+            journal_row(project="694512", day="2027-03-19", account="1021"),
+            journal_row(project="694516", day="2026-07-31", account="2100", source="Supplier Invoice Payment"),
+            journal_row(project="999999", day="2027-07-01"),
         ])
-        self.run_workflow()
-        book = self.workbook()
-        for loan, label in (
-            ("Parsons - 694511", "Activity through P07"),
-            ("Combined - 694512", "Activity through P03"),
-            ("Welch - 694514", "Activity through P01"),
-            ("Bruce - 694516", "No activity"),
+        for option, heading, month in (
+            (MONTHLY_RUN, "P12 — June 2027", datetime(2027, 6, 1)),
+            (OUTSTANDING_RUN, "March 2027", datetime(2027, 3, 1)),
         ):
-            with self.subTest(loan=loan):
-                self.assertEqual(book[loan]["B4"].value, label)
+            with self.subTest(option=option):
+                output = self.root / f"{option}.xlsx"
+                with patch("data_processing.csmf_loans.export.datetime") as clock:
+                    clock.now.return_value = datetime(2027, 7, 10, tzinfo=timezone.utc)
+                    self.run_workflow(output=output, run_option=option)
+                book = self.workbook(output)
+                sheet = book["Current Period Activity"]
+                self.assertEqual([sheet[cell].value for cell in ("A2", "A3", "D3")],
+                                 [heading, "Reconciliation month", month])
+                self.assertEqual(sheet["D3"].number_format, "mmmm yyyy")
+                if option == OUTSTANDING_RUN:
+                    self.assertEqual(sheet["H2"].value, "No included loan activity for P09.")
+                self.assertEqual(book["Current FY Activity"]["D3"].value, datetime(2027, 1, 1))
+                for project, loan in LOANS.items():
+                    self.assertEqual(book[f"{loan} - {project}"]["B4"].value, "Activity through P09")
 
     def test_current_period_activity_layout_and_formula_windows(self):
         self.write_journal([
@@ -760,8 +772,8 @@ class CsmfTests(unittest.TestCase):
             journal_row(day="2026-12-01", debit=None, credit=40),
             journal_row(day="2026-12-01", account="2402", debit=None, credit=10, source="Manual Journal EIB"),
         ])
-        with patch("data_processing.csmf_loans.export.date") as clock:
-            clock.today.return_value = date(2026, 12, 8)
+        with patch("data_processing.csmf_loans.export.datetime") as clock:
+            clock.now.return_value = datetime(2026, 12, 8, tzinfo=timezone.utc)
             self.run_workflow()
         book = self.workbook()
         sheet = book["Current Period Activity"]
@@ -1021,9 +1033,8 @@ class CsmfTests(unittest.TestCase):
         self.assertNotIn("EDATE", summary["O9"].value)
 
     def test_payable_draft_links_all_period_columns_and_memos(self):
-        clock = patch("data_processing.csmf_loans.export.date")
-        today = clock.start().today
-        today.return_value = date(2026, 11, 22)
+        clock = patch("data_processing.csmf_loans.export.datetime")
+        clock.start().now.return_value = datetime(2026, 11, 22, tzinfo=timezone.utc)
         self.addCleanup(clock.stop)
         board = {"project": "694513", "debit": None, "memo": "Unisa pmt synthetic collections"}
         prior = {"project": "694513", "day": "2026-09-08", "journal": "PRIOR",
@@ -1119,14 +1130,19 @@ class CsmfTests(unittest.TestCase):
             [*journal_row(account="1382", debit=20, **unbalanced), "Posted"],
         ])
         monthly_path = self.root / "monthly.xlsx"
-        with patch("data_processing.csmf_loans.export.date") as clock:
-            clock.today.return_value = date(2026, 12, 15)
+        with patch("data_processing.csmf_loans.export.datetime") as clock:
+            clock.now.return_value = datetime(2026, 12, 15, tzinfo=timezone.utc)
             self.run_workflow(output=monthly_path)
             self.assertIn("Catch-up drafts", self.run_workflow(upload=False, run_option=OUTSTANDING_RUN).message)
         monthly = self.workbook(monthly_path)
         book = self.workbook()
         self.assertEqual(book.sheetnames, monthly.sheetnames)
-        self.assertEqual(book["Current Period Activity"]["D3"].value, datetime(2026, 12, 1))
+        period = book["Current Period Activity"]
+        self.assertEqual(period["A2"].value, "November 2026")
+        self.assertEqual(period["D3"].value, datetime(2026, 11, 1))
+        self.assertEqual(period["H2"].value, "Included period: P05")
+        self.assertEqual(period["F6"].value, "P05\nPayments")
+        self.assertEqual(period["L6"].value, "P05\nLoan Activity (Net)")
         for name in book.sheetnames:
             with self.subTest(sheet=name):
                 self.assertEqual(book[name].dimensions, monthly[name].dimensions)
@@ -1137,15 +1153,16 @@ class CsmfTests(unittest.TestCase):
                         self.assertEqual(cell.style_id, original.style_id)
                         catch_up_amount = (name == "Current Period Activity" and 7 <= cell.row <= 14
                                            and cell.column in (6, 7, 8, 9, 13))
+                        catch_up_month = (name == "Current Period Activity"
+                                          and cell.coordinate in {"A2", "D3", "H2", "F6", "L6"})
                         draft_total = ((name, cell.row) in {(book.sheetnames[0], 39), (book.sheetnames[1], 26)}
                                        and cell.column in (2, 3))
-                        if not (catch_up_amount or draft_total):
+                        if not (catch_up_amount or catch_up_month or draft_total):
                             self.assertEqual(cell.value, original.value)
 
         payable = book["CSMF Payable - JR1XXXXXXXXX"]
         receivable = book["CSMF Receivable - JR1XXXXXXXXX"]
         loan = book["Parsons - 694511"]
-        period = book["Current Period Activity"]
         for address, expected in (("F7", 150), ("G7", 10), ("H7", 0), ("M7", -35)):
             cell = period[address]
             self.assertRegex(cell.value, r"^=ROUND\(-?SUM\(")
@@ -1178,9 +1195,7 @@ class CsmfTests(unittest.TestCase):
             journal_row(debit=None, credit=1, memo=memo)
             for _ in range(205) for memo in ("Unisa pmt Jul", "Other activity")
         ])
-        with patch("data_processing.csmf_loans.export.date") as clock:
-            clock.today.return_value = date(2027, 7, 11)
-            self.run_workflow(run_option=OUTSTANDING_RUN)
+        self.run_workflow(run_option=OUTSTANDING_RUN)
         book = self.workbook()
         self.assertEqual(book["Parsons - 694511"].max_column, 8)
         names = [name for name in book.defined_names if name.startswith("CatchUp_694511_2881_")]
@@ -1289,8 +1304,8 @@ class CsmfTests(unittest.TestCase):
             journal_row(project="694511", day="2026-10-31", debit=65, memo="Unrelated manual adjustment"),
         ]
         self.write_journal(rows)
-        with patch("data_processing.csmf_loans.export.date") as clock:
-            clock.today.return_value = date(2026, 11, 22)
+        with patch("data_processing.csmf_loans.export.datetime") as clock:
+            clock.now.return_value = datetime(2026, 11, 22, tzinfo=timezone.utc)
             self.assertTrue(self.run_workflow().success)
         book = self.workbook()
         board = book["CSM Board - 694513"]
