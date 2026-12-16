@@ -18,7 +18,8 @@ from shared.insights.query_catalog import get_query
 
 
 QUERY = get_query("current_term_account_balances")
-COLUMNS = ("CWID", "First Name", "Last Name", "Registration Term", "Account Balance")
+COLUMNS = ("CWID", "First Name", "Last Name", "Registration Term", "Account Balance",
+           "Preferred Phone")
 
 
 class CurrentTermAccountBalanceTests(unittest.TestCase):
@@ -37,6 +38,9 @@ class CurrentTermAccountBalanceTests(unittest.TestCase):
             INSERT INTO saturn.stvrsts VALUES ('RE', 'Y'), ('RW', ' y '), ('WL', 'N'), ('DW', 'N');
             CREATE TABLE saturn.spriden (spriden_pidm INTEGER, spriden_id TEXT,
                 spriden_first_name TEXT, spriden_last_name TEXT, spriden_change_ind TEXT);
+            CREATE TABLE saturn.sprtele (sprtele_pidm INTEGER, sprtele_seqno INTEGER,
+                sprtele_phone_area TEXT, sprtele_phone_number TEXT, sprtele_phone_ext TEXT,
+                sprtele_primary_ind TEXT, sprtele_status_ind TEXT);
             CREATE TABLE saturn.sprhold (sprhold_pidm INTEGER, sprhold_hldd_code TEXT,
                 sprhold_from_date TEXT, sprhold_to_date TEXT);
             CREATE TABLE taismgr.tbraccd (tbraccd_pidm INTEGER, tbraccd_term_code TEXT,
@@ -125,12 +129,37 @@ class CurrentTermAccountBalanceTests(unittest.TestCase):
         self.db.executemany("INSERT INTO saturn.spriden VALUES (?, ?, 'Synthetic', 'Student', ?)", [
             (1, "OLD-1", "I"), (2, "OTHER-2", None), (3, "OLD-3", "I"),
         ])
+        self.db.executemany("INSERT INTO saturn.sprtele VALUES (?, 1, NULL, '5550100', NULL, 'Y', NULL)",
+                            [(1,), (2,), (3,)])
 
-        self.assertEqual(self.report()["CWID"].tolist(), ["TEST-1", None, None])
+        result = self.report()
+        self.assertEqual(result["CWID"].tolist(), ["TEST-1", None, None])
+        self.assertEqual(result["Preferred Phone"].tolist(), ["5550100", None, None])
+
+    def test_one_active_primary_phone_per_student_without_dropping_missing_contacts(self):
+        for pidm in range(1, 5):
+            self.account(pidm, 100 - pidm)
+        self.db.executemany("INSERT INTO saturn.sprtele VALUES (?, ?, ?, ?, ?, ?, ?)", [
+            (1, 1, None, "5550100", None, "Y", "A"),
+            (1, 2, " 303 ", " 5550101 ", " 42 ", "Y", None),
+            (1, 2, None, "5550102", None, "Y", "A"),
+            (1, 3, None, "5550103", None, "Y", " i "),
+            (1, 4, None, "   ", None, "Y", "A"),
+            (1, 5, None, "5550105", None, "N", "A"),
+            (1, None, None, "5550100", None, "Y", "A"),
+            (2, 1, " ", "5550106", " ", "Y", "A"),
+            (3, 1, None, "5550107", None, "N", "A"),
+        ])
+
+        result = self.report()
+        self.assertEqual(result["CWID"].tolist(), ["TEST-1", "TEST-2", "TEST-3", "TEST-4"])
+        self.assertEqual(result["Account Balance"].tolist(), [99, 98, 97, 96])
+        self.assertEqual(result["Preferred Phone"].tolist(), ["(303) 5550101 x42", "5550106", None, None])
 
     def test_app_exports_the_native_report_without_pagination_columns(self):
         self.account(1, 50)
         self.account(2, 100)
+        self.db.execute("INSERT INTO saturn.sprtele VALUES (2, 1, '303', '5550102', '42', 'Y', NULL)")
         with tempfile.TemporaryDirectory() as directory, patch(
             "app.gui.services.insights.get_shared_gui_access_path",
             return_value=Path(directory) / "access.json",
@@ -156,7 +185,7 @@ class CurrentTermAccountBalanceTests(unittest.TestCase):
             try:
                 headings, first, second = workbook.active.values
                 self.assertEqual(headings, COLUMNS)
-                self.assertEqual((first[0], first[-1]), ("TEST-2", 100))
-                self.assertEqual((second[0], second[-1]), ("TEST-1", 50))
+                self.assertEqual((first[0], *first[-2:]), ("TEST-2", 100, "(303) 5550102 x42"))
+                self.assertEqual((second[0], *second[-2:]), ("TEST-1", 50, None))
             finally:
                 workbook.close()

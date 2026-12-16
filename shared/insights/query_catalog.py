@@ -271,7 +271,8 @@ QUERIES: tuple[InsightsQuery, ...] = (
         "current_term_account_balances", "Holds", "Current-term students with an account balance",
         "AR/holds/current_term_account_balances.sql",
         "Students actively registered in the current Mines term with a positive net balance "
-        "across all terms. Includes accounts with CO and other holds.",
+        "across all terms. Shows preferred Banner phone when available. Includes accounts "
+        "with CO and other holds.",
         administrator_only=True, result_count_column=ROW_COUNT, paged_report=True,
     ),
     InsightsQuery(

@@ -50,6 +50,27 @@ current_identities AS (
     WHERE s.spriden_change_ind IS NULL
     GROUP BY s.spriden_pidm
     HAVING COUNT(*) = 1 AND MAX(NULLIF(TRIM(s.spriden_id), '')) IS NOT NULL
+),
+primary_phone AS (
+    /* Match the delinquent student accounts report's Preferred Phone rule. */
+    SELECT phone.sprtele_pidm AS pidm,
+        CASE WHEN NULLIF(TRIM(phone.sprtele_phone_area), '') IS NOT NULL
+            THEN '(' || TRIM(phone.sprtele_phone_area) || ') ' ELSE '' END
+        || TRIM(phone.sprtele_phone_number)
+        || CASE WHEN NULLIF(TRIM(phone.sprtele_phone_ext), '') IS NOT NULL
+            THEN ' x' || TRIM(phone.sprtele_phone_ext) ELSE '' END AS phone_number,
+        ROW_NUMBER() OVER (
+            PARTITION BY phone.sprtele_pidm
+            ORDER BY phone.sprtele_seqno DESC NULLS LAST,
+                phone.sprtele_phone_number,
+                phone.sprtele_phone_area,
+                phone.sprtele_phone_ext
+        ) AS contact_rank
+    FROM saturn.sprtele phone
+    INNER JOIN current_identities identity ON identity.pidm = phone.sprtele_pidm
+    WHERE phone.sprtele_primary_ind = 'Y'
+      AND COALESCE(UPPER(TRIM(phone.sprtele_status_ind)), 'A') <> 'I'
+      AND NULLIF(TRIM(phone.sprtele_phone_number), '') IS NOT NULL
 )
 SELECT
     identity.cwid AS "CWID",
@@ -57,9 +78,11 @@ SELECT
     identity.last_name AS "Last Name",
     account.term_code AS "Registration Term",
     account.account_balance AS "Account Balance",
+    phone.phone_number AS "Preferred Phone",
     COUNT(*) OVER () AS "Report Row Count",
     ROW_NUMBER() OVER (ORDER BY account.account_balance DESC, identity.cwid NULLS LAST,
         account.pidm) AS "__Report Row Number"
 FROM positive_accounts account
 LEFT JOIN current_identities identity ON identity.pidm = account.pidm
+LEFT JOIN primary_phone phone ON phone.pidm = identity.pidm AND phone.contact_rank = 1
 ORDER BY "__Report Row Number";

@@ -22,22 +22,36 @@ students with a `CO` collections hold.
   Only balances greater than zero after rounding to cents qualify. A missing
   amount or a missing, unknown, or duplicate detail-code classification
   prevents qualification because the net balance cannot be established.
-- The result shows CWID, first and last name, registration term, and account
-  balance, sorted by largest balance first. Identity fields are blank if a
-  unique current `SPRIDEN` identity with a CWID cannot be found.
+- The result shows CWID, first and last name, registration term, account
+  balance, and preferred phone, sorted by largest balance first. Identity and
+  contact fields are blank if a unique current `SPRIDEN` identity with a CWID
+  cannot be found.
+- `Preferred Phone` follows the [delinquent student accounts phone rule](#past-due-amount-and-contacts).
+  It uses the highest-sequence nonblank primary (`Y`) `SPRTELE` number,
+  excluding inactive (`I`) records. NULL status is treated as active and NULL
+  sequence sorts last. Number, area code, and extension break ties. The report
+  includes area code and extension when available and keeps students whose
+  preferred phone is blank.
 
 | Synthetic case | Result |
 | --- | --- |
 | Current Fall registration, $600 prior-term charge, $200 payment in another term, active CO hold | Included with a $400 account balance |
+| Qualifying student with two active primary numbers, a newer inactive number, and a non-primary number | One row with the highest-sequence active primary number |
+| Qualifying student with only non-primary numbers | Included with a blank preferred phone |
 | Current Fall registration, $100 charge and $100 credit across terms | Excluded because the net balance is zero |
 | Fall waitlist only or Spring registration only, $200 account balance | Excluded because there is no active Fall registration |
 
-Run the SQL as a native Banner Insights question with no parameters. The app's
-**Connections → Holds — Current-term students with an account balance** uses
-the same SQL. It checks the report row numbers and count while fetching pages,
+Run the SQL as a native Banner Insights question with no parameters. To add the
+phone column to an existing saved Insights question, replace its SQL with the
+updated file contents.
+
+The app's **Connections → Holds — Current-term students with an account balance**
+uses the same SQL. It checks the report row numbers and count while fetching pages,
 then removes those two technical columns from the Excel export. For first use,
 run [`validate_hold_schema.sql`](validate_hold_schema.sql) and compare sample
-registrations and balances with Banner, including a student with a CO hold.
+registrations, balances, and preferred phones with Banner, including a student
+with a CO hold. For a due-date-based amount and CO exclusion, see the separate
+[delinquent student accounts report](#past-due-amount-and-contacts).
 
 ## Prior-term nonpayment review
 
