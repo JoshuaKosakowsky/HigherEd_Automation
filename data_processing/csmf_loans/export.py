@@ -307,6 +307,14 @@ def _current_recon_sheet(
     period_view = period_month is not None
     month = period_month or max(row.day for row in activity.rows).replace(day=1)
     scope = f"FY{activity.fiscal_year}"
+    gl_column = 6 if period_view else 5
+    variance_column = gl_column + 1
+    gl_letter = get_column_letter(gl_column)
+    variance_letter = get_column_letter(variance_column)
+    notes_left = get_column_letter(variance_column + 1)
+    notes_right = "M" if period_view else "L"
+    pending_title = f"A18:{notes_right}18"
+    pending_amount_columns = (4, gl_column, variance_column)
     sheet.sheet_view.showGridLines = False
     sheet["A1"] = "Donor Restricted Student Loans - Administered by School"
     sheet["A3"] = "Reconciliation month"
@@ -315,8 +323,9 @@ def _current_recon_sheet(
     labels = {
         "A6": "Loan", "B6": "Unisa\nAcct", "C6": "Project", "D6": "Beginning\nBalance",
         "A14": "Totals", "A18": "Pending Items", "A19": "Loan", "B19": "Unisa\nAcct", "C19": "Project",
-        "D19": "Expected Ending\nPrincipal", "E19": "GL Principal\n(1621)", "F19": "Variance",
-        "G19": "Notes / Outstanding Items", "A27": "Totals",
+        "D19": "Expected Ending\nPrincipal", f"{gl_letter}19": "GL Principal\n(1621)",
+        f"{variance_letter}19": "Variance", f"{notes_left}19": "Notes / Outstanding Items",
+        "A27": "Totals",
         "A29": ("Pending Items compares raw and adjusted 1621 principal through the report month. "
                 "Missing openings contribute $0.00."),
         "A31": "Reconciliation Dates", "A32": "Completed By:", "A33": "Completed Date:",
@@ -372,8 +381,8 @@ def _current_recon_sheet(
     for cell, label in labels.items():
         sheet[cell] = label
     for region in (f"A1:{last_column}1", "A2:G2", f"H2:{last_column}2", "A3:C3", *summary_merges,
-                   "A14:C14", f"A16:{last_column}16", f"A17:{last_column}17", "A18:L18",
-                   "G19:L19", "A27:C27", f"A29:{last_column}29", "A31:D31"):
+                   "A14:C14", f"A16:{last_column}16", f"A17:{last_column}17", pending_title,
+                   f"{notes_left}19:{notes_right}19", "A27:C27", f"A29:{last_column}29", "A31:D31"):
         sheet.merge_cells(region)
 
     for row, project in enumerate(RECON_LOAN_ORDER, 7):
@@ -384,7 +393,7 @@ def _current_recon_sheet(
         sheet.cell(row, 2, RECON_UNISA_ACCOUNTS[project])
         sheet.cell(row, 3, project)
         pending = row + 13
-        sheet.merge_cells(f"G{pending}:L{pending}")
+        sheet.merge_cells(f"{notes_left}{pending}:{notes_right}{pending}")
         sheet.cell(pending, 1, f"=A{row}")
         sheet.cell(pending, 2, f'=IF(B{row}="","",B{row})')
         sheet.cell(pending, 3, f"=C{row}")
@@ -437,8 +446,9 @@ def _current_recon_sheet(
             sheet.cell(row, 18, f'=ROUND(-SUMIF({sources},"CashNet",{amounts}),2)')
         adjusted_opening = f"{loan_sheet}!H7"
         sheet.cell(pending, 4, f'=IF({opening}="",0,ROUND({expected},2))')
-        sheet.cell(pending, 5, f'=IF({adjusted_opening}="",0,ROUND(-SUM({adjusted_opening},{adjusted_activity}),2))')
-        sheet.cell(pending, 6, f'=ROUND(D{pending}-E{pending},2)')
+        sheet.cell(pending, gl_column,
+                   f'=IF({adjusted_opening}="",0,ROUND(-SUM({adjusted_opening},{adjusted_activity}),2))')
+        sheet.cell(pending, variance_column, f'=ROUND(D{pending}-{gl_letter}{pending},2)')
 
     if has_matching_year:
         numeric_totals = summary_amount_columns if period_view else (4, 5, 6, 7, 8, 10, 11, 12, 17, 18)
@@ -446,8 +456,8 @@ def _current_recon_sheet(
             letter = get_column_letter(column)
             sheet.cell(14, column, f"=SUM({letter}7:{letter}13)")
         sheet["D27"] = "=SUM(D20:D26)"
-        sheet["E27"] = "=SUM(E20:E26)"
-        sheet["F27"] = "=ROUND(D27-E27,2)"
+        sheet[f"{gl_letter}27"] = f"=SUM({gl_letter}20:{gl_letter}26)"
+        sheet[f"{variance_letter}27"] = f"=ROUND(D27-{gl_letter}27,2)"
     if not period_view:
         for column in ("N", "O"):
             cells = f"{column}7:{column}13"
@@ -470,14 +480,14 @@ def _current_recon_sheet(
     for column, width in {"A": 17, "B": 9, "C": 13, "D": 18, **widths}.items():
         sheet.column_dimensions[column].width = width
     for first, last, columns in ((7, 14, summary_amount_columns),
-                                 (20, 27, (4, 5, 6))):
+                                 (20, 27, pending_amount_columns)):
         for row in range(first, last + 1):
             for column in columns:
                 sheet.cell(row, column).number_format = CURRENCY_FORMAT
                 sheet.cell(row, column).alignment = Alignment(horizontal="right", vertical="center")
     for row in range(20, 28):
-        sheet.cell(row, 6).number_format = VARIANCE_FORMAT
-    for region, color in (*summary_fills, ("A18:L18", "FFF2CC"), ("A31:D31", "FFF2CC")):
+        sheet.cell(row, variance_column).number_format = VARIANCE_FORMAT
+    for region, color in (*summary_fills, (pending_title, "FFF2CC"), ("A31:D31", "FFF2CC")):
         for row in sheet[region]:
             for cell in row:
                 cell.fill = PatternFill("solid", fgColor=color)
@@ -489,16 +499,16 @@ def _current_recon_sheet(
     for cell in (("H2",) if period_view else ("N4", "Q4")):
         sheet[cell].alignment = Alignment(horizontal="center", vertical="center", wrap_text=period_view)
     for row_number, columns in ((14, (1, *summary_amount_columns)),
-                                (27, (1, 4, 5, 6))):
+                                (27, (1, *pending_amount_columns))):
         for column in columns:
             cell = sheet.cell(row_number, column)
             cell.font = Font(name="Aptos", size=12, bold=True)
             cell.border = Border(bottom=Side(style="double", color="595959"))
-    for region in ("G20:L26", "C32:D35"):
+    for region in (f"{notes_left}20:{notes_right}26", "C32:D35"):
         for row in sheet[region]:
             for cell in row:
                 cell.fill = PatternFill("solid", fgColor="FFF2CC")
-    for region in ("D20:F26", *summary_borders):
+    for region in ("D20:D26", f"{gl_letter}20:{variance_letter}26", *summary_borders):
         for row in sheet[region]:
             for cell in row:
                 cell.border = Border(bottom=Side(style="hair", color="BFBFBF"))
@@ -660,13 +670,16 @@ def build_workbook(
     for project, loan in LOANS.items():
         if cancellation:
             cancellation.check()
+        loan_rows = [row for row in activity.rows if row.project == project]
+        latest = max((row.day for row in loan_rows), default=None)
+        period_label = f"Activity through {fiscal_scope(latest)[1]}" if latest is not None else "No activity"
         sheet = book.create_sheet(f"{loan} - {project}")
         sheet.sheet_view.showGridLines = False
         sheet.freeze_panes = "A7"
         _append(sheet, ["Find Journal Lines"])
         _append(sheet, [])
         _append(sheet, ["Fiscal Year", "Period", "Project", "Loan"])
-        _append(sheet, [f"FY{activity.fiscal_year}", ", ".join(activity.periods), project, loan])
+        _append(sheet, [f"FY{activity.fiscal_year}", period_label, project, loan])
         _append(sheet, [])
         _append(sheet, HEADERS)
         adjusted_opening = -opening[project] if opening[project] is not None else None
@@ -677,8 +690,8 @@ def build_workbook(
         _append(sheet, [])
         totals = {8: SUBTOTAL_FILL}
         subtotal_rows[project] = {"opening": 8}
-        project_rows = [row for row in activity.rows if row.project == project and not row.prior_year_activity]
-        footnote_rows = [row for row in activity.rows if row.project == project and row.prior_year_activity]
+        project_rows = [row for row in loan_rows if not row.prior_year_activity]
+        footnote_rows = [row for row in loan_rows if row.prior_year_activity]
         receivable_credits, receivable_review_rows = _foundation_receivable_credits(project_rows)
         payable_labels = _foundation_payable_labels(project_rows, receivable_credits)
         displayed_rows = defaultdict(list)
@@ -791,7 +804,7 @@ def build_workbook(
         sheet.row_dimensions[1].height = 32
         for cell in sheet[4]:
             cell.alignment = Alignment(vertical="top", wrap_text=True)
-        sheet.row_dimensions[4].height = max(34, 18 * ceil(len(", ".join(activity.periods)) / 23))
+        sheet.row_dimensions[4].height = 34
         sheet.row_dimensions[6].height = 32
         sheet.print_title_rows = "1:6"
         sheet.sheet_properties.pageSetUpPr.fitToPage = True

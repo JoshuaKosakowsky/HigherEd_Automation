@@ -721,8 +721,27 @@ class CsmfTests(unittest.TestCase):
                 self.assertEqual(sheet["H2"].value, period_label)
                 self.assertEqual(book["Current FY Activity"]["D3"].value, datetime(2026, 12, 1))
                 if run_date == date(2027, 7, 11):
-                    for cell in ("D7", "F7", "I14", "M7", "D20", "D27"):
+                    for cell in ("D7", "F7", "I14", "M7", "D20", "F20", "G20", "D27", "F27", "G27"):
                         self.assertIsNone(sheet[cell].value)
+
+    def test_loan_period_labels_use_each_loans_latest_accounting_date(self):
+        self.write_journal([
+            journal_row(day="2027-01-15"),
+            journal_row(day="2026-12-15"),
+            journal_row(project="694512", day="2026-09-30"),
+            journal_row(project="694512", day="2027-03-01", account="1021"),
+            journal_row(project="694514", day="2026-07-31", account="2100", source="Supplier Invoice Payment"),
+        ])
+        self.run_workflow()
+        book = self.workbook()
+        for loan, label in (
+            ("Parsons - 694511", "Activity through P07"),
+            ("Combined - 694512", "Activity through P03"),
+            ("Welch - 694514", "Activity through P01"),
+            ("Bruce - 694516", "No activity"),
+        ):
+            with self.subTest(loan=loan):
+                self.assertEqual(book[loan]["B4"].value, label)
 
     def test_current_period_activity_layout_and_formula_windows(self):
         self.write_journal([
@@ -748,19 +767,23 @@ class CsmfTests(unittest.TestCase):
         sheet = book["Current Period Activity"]
         self.assertEqual(sheet.max_column, 13)
         self.assertIn("$A$1:$M$35", sheet.print_area)
-        for region in ("A1:M1", "H2:M2", "A5:D5", "F5:I5", "K5:M5", "G19:L19"):
+        for region in ("A1:M1", "H2:M2", "A5:D5", "F5:I5", "K5:M5", "A18:M18", "H19:M19", "H20:M20", "H26:M26"):
             self.assertIn(region, sheet.merged_cells)
         for cell in ("A1", "H2"):
             self.assertEqual(sheet[cell].alignment.horizontal, "center")
         for column in ("E", "J"):
             self.assertTrue(all(sheet[f"{column}{row}"].value is None for row in range(4, 16)))
+        self.assertEqual(sheet.column_dimensions["E"].width, 3)
+        self.assertTrue(all(sheet[f"E{row}"].value is None for row in range(19, 28)))
         self.assertEqual([sheet[cell].value for cell in ("A5", "F5", "K5")], ["Loan Balance", "AP", "AR"])
         self.assertEqual([sheet[cell].value for cell in ("F6", "H6", "L6", "M6")],
                          ["P05\nPayments", "Late Charges", "P05\nLoan Activity (Net)", "Total Due From\nFoundation"])
+        self.assertEqual([sheet[cell].value for cell in ("F19", "G19", "H19")],
+                         ["GL Principal\n(1621)", "Variance", "Notes / Outstanding Items"])
         for cell in ("F7", "G7", "H7", "K7", "L7"):
             self.assertIn('">="&$D$3', sheet[cell].value)
             self.assertIn('"<"&EDATE($D$3,1)', sheet[cell].value)
-        for cell in ("D20", "E20"):
+        for cell in ("D20", "F20"):
             self.assertIn('"<"&EDATE($D$3,1)', sheet[cell].value)
             self.assertNotIn('">="&$D$3', sheet[cell].value)
         self.assertIn('"<"&$D$3', sheet["D7"].value)
@@ -783,7 +806,9 @@ class CsmfTests(unittest.TestCase):
             self.assertEqual(sheet[f"M{row}"].value, f"=ROUND(SUM(K{row}:L{row}),2)")
         self.assertEqual(sheet["I14"].value, "=SUM(I7:I13)")
         self.assertEqual(sheet["M14"].value, "=SUM(M7:M13)")
-        self.assertEqual(sheet["F20"].value, "=ROUND(D20-E20,2)")
+        self.assertEqual(sheet["G20"].value, "=ROUND(D20-F20,2)")
+        self.assertEqual(sheet["F27"].value, "=SUM(F20:F26)")
+        self.assertEqual(sheet["G27"].value, "=ROUND(D27-F27,2)")
         self.assertIn("outstanding FY amounts in F:I and M", sheet["A17"].value)
         self.assertTrue(book["Current FY Activity"]["F7"].value.startswith("=SUMIFS("))
         self.assertNotIn("EDATE", book["Current FY Activity"]["N7"].value)

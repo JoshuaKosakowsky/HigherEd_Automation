@@ -139,7 +139,10 @@ The workbook opens on **CSMF Payable - JR1XXXXXXXXX**, followed by
 | 694521 | Pearson - 694521 |
 
 Rows 1–6 contain the report and column headers and stay visible when scrolling
-down. All columns scroll horizontally. Row 7 is the FY opening balance,
+down. All columns scroll horizontally. The Period field in row 4 shows
+**Activity through Pxx** using the latest uploaded Accounting Date for that
+loan, or **No activity** when the loan has no imported journal lines.
+Row 7 is the FY opening balance,
 row 8 its subtotal, and row 9 is blank. The group and section headings are
 left-aligned. See the
 [December 8 layout request in issue #44](https://github.com/JoshuaKosakowsky/HigherEd_Automation/issues/44#issuecomment-7529203834).
@@ -220,6 +223,8 @@ selects December 2026 (FY2027 P06), and January 5, 2027 selects December 2026.
   existing signs. For example, an unclassified credit of 3 and a SIS
   disbursement of 60 show as 3 and 60, for a total of 63.
 - **Pending Items** compares raw and adjusted 1621 principal through month-end.
+  Expected Ending Principal is in D, GL Principal in F, Variance in G, and
+  Notes / Outstanding Items in H–M.
   The tab identifies a selected period with no uploaded activity. If the
   report month falls outside the uploaded FY, it identifies both fiscal
   years and leaves the period amounts blank.
