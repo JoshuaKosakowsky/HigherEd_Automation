@@ -134,9 +134,9 @@ The workbook opens on **CSMF Payable - JR1XXXXXXXXX**, followed by
 | 694512 | Combined - 694512 |
 | 694513 | CSM Board - 694513 |
 | 694514 | Welch - 694514 |
-| 694516 | Bruce - 694516 |
 | 694518 | Lewis - 694518 |
 | 694521 | Pearson - 694521 |
+| 694516 | Bruce - 694516 |
 
 Rows 1–6 contain the report and column headers and stay visible when scrolling
 down. All columns scroll horizontally. The Period value in B4 shows the
@@ -193,21 +193,28 @@ It updates when Adjusted Amount detail cells are edited. Empty sections
 contribute zero; a blank opening subtotal is ignored, leaving the total of
 available activity without filling in the missing opening balance.
 
+The final two sheets are hidden and can be unhidden for review.
 `Journal Lines` follows the loan worksheets and preserves the GA columns,
 source values, and import status in single-line rows. `Opening Balances`
 is the final tab. It records each project's value, original upload timestamp,
 and source filename, including those retained from older Trial Balance uploads.
+
+Both activity sheets keep rows 1–5 and columns A–C visible while scrolling.
+Rows 6–12 follow the loan tab order, with totals on row 13. Darker shading
+highlights the period totals in I and M and the FY net amounts in P and S.
+See the [December 17 layout request in issue #44](https://github.com/JoshuaKosakowsky/HigherEd_Automation/issues/44#issuecomment-7821342973).
 
 ### Current Period Activity
 
 The default **Use current reporting month** option uses the UTC run date
 to select the reporting month. Days 1–10 select the previous calendar month.
 Day 11 onward selects the current month. For example, at 00:15 UTC on
-December 11, 2026, **A2** shows **P06 — December 2026** and **D3** shows
-**December 2026**, even where the local date is still December 10.
+December 11, 2026, **D2** shows **December 2026** beside **Reconciliation
+month** in A2:C2, even where the local date is still December 10. H2 gives
+the period (P06) or explains why activity is unavailable.
 
 **Look for any outstanding balance** uses the latest valid Accounting Date
-in the GA upload for the selected FY. Both **A2** and **D3** display its month
+in the GA upload for the selected FY. **D2** displays its month
 and year. For example, if the latest uploaded date is November 30, 2026, a
 December run displays **November 2026** in catch-up mode, and every loan
 tab shows **Activity through P05** in both modes. Rows excluded from the
@@ -243,7 +250,7 @@ reconciliation can establish the upload period for that FY. See the
 **Look for any outstanding balance** uses all uploaded periods of the selected
 FY to fill the existing F–I and M amount cells on **Current Period Activity**.
 These cells sum the relevant Adjusted Amounts on each loan tab. The entries
-in K and L and the journal draft memos follow the reporting month in D3.
+in K and L and the journal draft memos follow the reporting month in D2.
 
 - The payable draft sums posted `Manual Journal` collection credits with a
   memo starting `Unisa pmt` and deducts matched, posted payable debits by ledger
@@ -275,8 +282,8 @@ An independent GL tie-out remains deferred.
 
 The summary retains the reference's title, Loan Information, Interest and Fees,
 AP/AR columns, Pending Items and Reconciliation Dates blocks. Its loan order is
-Parsons, Combined, CSM Board, Welch, Lewis, Pearson, Bruce; the existing loan-tab
-order is unchanged. In 0.30.12 the owner confirmed that **Unisa Acct** must remain
+Parsons, Combined, CSM Board, Welch, Lewis, Pearson, Bruce.
+In 0.30.12 the owner confirmed that **Unisa Acct** must remain
 in column B of both Loan Information and Pending Items, even though no Unisa
 report is imported. The six reference identifiers are Parsons 6304, Combined
 6308, CSM Board 6309, Welch 6311, Lewis 6313 and Pearson 6315; Bruce is blank in
@@ -303,23 +310,20 @@ The existing **Current FY Activity** mappings are:
 | AP / Total Due to Foundation (N) | Matched 2402 credits plus untransferred principal payments and interest |
 | AP / Total Paid to Foundation (O) | Matched 2881, 5909R and 8309R debits, negative for normal payments |
 | Net AP (P) | Signed sum of N and O, or Review if either AP amount is under review |
-| AR / Total Due to Foundation (Q) | Net SIS disbursements and reversals, positive for a net disbursement |
-| AR / Total Due From Foundation (R) | CashNet 1382 activity, negative for a normal receipt |
+| AR / Total Due from Foundation (Q) | Net SIS disbursements and reversals, positive for a net disbursement |
+| AR / Total Paid from Foundation (R) | CashNet 1382 activity, negative for a normal receipt |
 | Net AR (S) | Signed sum of Q and R |
-| Pending Items: Expected Ending Principal | Raw FY opening plus raw 1621 debits minus raw 1621 credits through the report month |
-| Pending Items: GL Principal (1621) | Sign-corrected adjusted FY opening and adjusted 1621 detail through the same month |
+| Pending Items: Expected Ending Principal | Raw FY opening plus raw 1621 debits minus raw 1621 credits across all uploaded FY periods |
+| Pending Items: GL Principal (1621) | Sign-corrected adjusted FY opening and adjusted 1621 detail across the same periods |
 | Pending Items: Variance | Expected Ending Principal minus GL Principal, rounded to cents |
 
-In 0.30.13, the owner requested the original headings shown above and raw
+In 0.30.13, the owner requested the original headings and raw
 beginning balances in the upper table. In 0.30.15, the owner corrected the
 calculation to **Beginning Balance = raw FY opening + 1621 debits - 1621 credits**.
 The 0.30.14 choice of **all uploaded 1621 activity**, including the reconciliation
 month, still applies to **Current FY Activity**.
-There is no prior-month-only cutoff. The reconciliation month shown above the
-table is the latest Accounting Date month among included loan activity across
-all seven projects and included ledger accounts. It is independent of the run
-date and does not filter the FY view's beginning-balance formula or other FY
-summaries.
+Row 2 identifies the fiscal year and lists included periods. The FY view
+has no separate reconciliation month or prior-month cutoff.
 
 FY column D keeps the calculation in its existing cell. Its visible Excel formula
 starts with the loan tab's **F7** raw FY opening, adds raw debit Amounts, and
@@ -345,15 +349,14 @@ lists the selected FY and exactly the uploaded periods, including gaps. It does
 not assert complete FY coverage.
 
 Review notes and completion/review fields are blank editable cells. The
-aggregate beginning balance sums D7:D13. The Loan Total includes available
+aggregate beginning balance sums D6:D12. The Loan Total includes available
 activity for that loan.
 
 Synthetic acceptance examples:
 
 - Raw FY opening 1,000, SIS debit 100, SIS credit 25, Journal credit 40 and
   unclassified debit 3 produce summary Beginning Balance **1,038**
-  (`1000 + 100 + 3 - 25 - 40`). This includes September entries when September
-  is the displayed reconciliation month. The loan tab's adjusted opening
+  (`1000 + 100 + 3 - 25 - 40`). The loan tab's adjusted opening
   remains -1,000; net loan activity is -75 and Net Change in Principal is -38.
   Interest credit 10 and fee debit 2 give Total Interest and Fees 8, without
   changing the 1621 beginning-balance calculation.
@@ -361,7 +364,7 @@ Synthetic acceptance examples:
   credit 11 and Other debit 4 gives an all-account Loan Total of -1,016.
   Prior-year 2100/1382 footnotes do not enter that total. Both Pending Items
   principal balances are 1,038 with zero variance.
-- A blank Bruce FY opening contributes zero to D14. With a supplied zero FY
+- A blank Bruce FY opening contributes zero to D13. With a supplied zero FY
   opening and 20 in applicable 1621 debits, Bruce contributes 20.
 - With raw opening zero, 1621 credit 25 and debit 100, D is 75. A negative
   credit of -4 adds 4 and a negative debit of -5 subtracts 5. Other-account
@@ -392,9 +395,9 @@ to 1,055 and variance to 5, while Expected Ending Principal stays 1,060.
 
 #### Foundation activity
 
-**Total Due to Foundation (Q)** shows the FY's net SIS disbursements and
-reversals. **Total Due From Foundation (R)** shows only 1382 activity with
-CashNet as the Source. **Net AR (S)** adds Q and R. Row 14 sums the activity
+**Total Due from Foundation (Q)** shows the FY's net SIS disbursements and
+reversals. **Total Paid from Foundation (R)** shows only 1382 activity with
+CashNet as the Source. **Net AR (S)** adds Q and R. Row 13 sums the activity
 for all loans. Prior-year 1382 entries remain in the footnotes.
 
 A 2402 credit that balances a 1382 debit in the same project, Accounting
@@ -424,8 +427,8 @@ debit, and Interest on loans Total includes the matched interest debit.
 2881, 5909R and 8309R debits. Late fees enter N through the posted 2402 credit
 and enter O through the matching debit. **Net AP (P)** adds N and O and displays
 **Review** if the AP figures are under review. Both net columns also calculate
-the total in row 14. Due and paid amounts carry forward within the selected FY
-through the report month and update from Adjusted Amount. Prior-year items
+the total in row 13. Due and paid amounts include all uploaded periods in the
+selected FY and update from Adjusted Amount. Prior-year items
 remain footnote only.
 
 Synthetic AP example: principal 300 and interest 30 are transferred with an
@@ -443,7 +446,8 @@ receipt of 55 brings R to -90 and Net AR to zero.
 
 The [December 15 update in issue #44](https://github.com/JoshuaKosakowsky/HigherEd_Automation/issues/44#issuecomment-7748218362)
 links both Workday drafts directly to each loan's row in **Current
-Period Activity**. The month in the memos follows D3 in both modes.
+Period Activity**. The month in the memos follows D2 in both modes.
+Both drafts keep rows 1–7 visible while scrolling.
 The templates keep their ledger row order, worktags, and zero-amount rows.
 
 | Draft | Account | Side | Current Period Activity |

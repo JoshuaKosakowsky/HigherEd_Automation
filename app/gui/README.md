@@ -420,11 +420,12 @@ A November 2026 run uses `FY27\P05 - November 2026` and a filename starting
 with `CSMF_Recon_`. A confirmed run creates missing fiscal folders under
 the synced CSM Foundation folder.
 The workbook opens on **CSMF Payable**, followed by **CSMF Receivable**,
-**Current Period Activity**, **Current FY Activity**, and the seven loan tabs. **Journal
-Lines** shows the GA columns and import status with text wrapping turned off.
-**Opening Balances** is the final tab and captures each project's Trial Balance
-amount and provenance. The FY view summarizes all uploaded activity.
-The default **Use current reporting month** option uses the previous month
+**Current Period Activity**, **Current FY Activity**, and the seven loan tabs
+in activity order, ending with Bruce. The last two tabs are hidden. Unhide
+**Journal Lines** to review GA columns and import status or **Opening Balances**
+to review each project's Trial Balance amount and provenance.
+The FY view summarizes all uploaded activity and lists the included periods.
+The default **Use current reporting month** option uses the UTC date to select the previous month
 on days 1–10 and the current month from day 11. **Look for any outstanding
 balance** changes the journal draft amounts using all uploaded FY activity
 after deducting posted journals. Total Due to Foundation adds the displayed
@@ -444,7 +445,8 @@ and calculates variance. As of 0.30.26, a missing FY opening contributes zero
 to the summary beginning and ending principal amounts. Total variance is
 total expected principal minus total GL principal.
 Both Workday draft tabs link to the same amount cells on **Current Period
-Activity** and use D3 for their memos. **CSMF Payable - JR1XXXXXXXXX** debits principal,
+Activity** and use the reconciliation month in D2 for their memos.
+**CSMF Payable - JR1XXXXXXXXX** debits principal,
 interest, and late charges and credits 2402. **CSMF Receivable - JR1XXXXXXXXX**
 debits 1382 and credits 2402 for the month's receivable amount. Both keep
 the legacy headers and zero-amount rows.
