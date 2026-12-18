@@ -11,6 +11,7 @@ WITH required_columns (table_schema, table_name, column_name) AS (
         ('TAISMGR', 'TBRACCD', 'BALANCE'),
         ('TAISMGR', 'TBRACCD', 'FEED_DATE'),
         ('TAISMGR', 'TBRACCD', 'TRAN_NUMBER'),
+        ('TAISMGR', 'TBRACCD', 'TRANS_DATE'),
         ('TAISMGR', 'TBRACCD', 'AIDY_CODE'),
         ('TAISMGR', 'TBRACCD', 'FEED_DOC_CODE'),
         ('TAISMGR', 'TBRACCD', 'EFFECTIVE_DATE'),

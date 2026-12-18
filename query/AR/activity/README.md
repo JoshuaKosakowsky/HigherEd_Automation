@@ -5,6 +5,40 @@ identity information from `SPRIDEN`.
 
 ## Reports
 
+### Write-Off Activity Review
+
+`write_off_activity.sql` is an app template. The uploaded CWIDs supply the
+population already identified for review. The query neither reproduces
+TGRAGES aging nor applies a 361-day cutoff. A recent transaction can occur on
+an account with an old balance. The workbook makes no eligibility decision.
+
+The app sends up to 500 distinct validated IDs per query. It requires exactly
+one result per requested ID and rejects truncated responses. Only a single
+current SPRIDEN PIDM permits a lookup. Missing IDs, ambiguous IDs, accounts
+without transactions and accounts without dated rows have separate statuses
+and blank dates. No name or PIDM is exported.
+
+Rank all TBRACCD rows by `TBRACCD_TRANS_DATE` descending, nulls last.
+The [Banner AR reporting guide, page 2-17](https://sunypoly.edu/sites/default/files/Banner_Accounts_Receivable_Object_Access_Reporting_Guide.pdf#page=33)
+maps both payment and charge Transaction Date to this field. Activity, entry,
+effective and feed dates are never substitutes. Include reversals, zero balances
+and all terms. For identical timestamps the higher transaction number supplies
+the displayed detail code and type. Missing type metadata leaves Type blank.
+
+Synthetic checks for the [app workflow](../../../app/gui/README.md) include
+the following cases.
+
+| Account history | Expected result |
+| --- | --- |
+| Charge 99 on Dec 31, payment 2 on Jan 2 | Jan 2, payment 2, even if charge 99 was edited later |
+| Payment 3 and charge 4 at the same timestamp | Charge 4 supplies the reference details |
+| One dated charge and one undated payment | Charge date with Some dates missing |
+| Two current PIDMs for one ID | Multiple accounts with a blank date |
+
+Before operational use, check `validate_activity_schema.sql` in Mines Insights
+and compare TEST results with TSAAREV Transaction Date for a latest charge and
+a latest payment. Check the replica's freshness before relying on the result.
+
 ### `wf_mines_balance_transactions.sql`: W&F - Mines Balance Recon source
 
 This legacy standalone transaction export remains available in Connections.

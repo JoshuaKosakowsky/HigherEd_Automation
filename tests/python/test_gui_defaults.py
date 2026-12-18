@@ -14,7 +14,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PySide6.QtCore import QDate
 from PySide6.QtWidgets import QApplication, QMessageBox
 
-from app.gui.models import ParameterKind, WorkflowResult
+from app.gui.models import ParameterKind, WorkflowMode, WorkflowResult
 from app.gui.pages.workflow_detail import WorkflowDetailPage
 from app.gui.services.execution import WorkflowExecutor
 from app.gui.workflow_registry import get_workflow
@@ -60,6 +60,21 @@ class WorkflowDefaultTests(unittest.TestCase):
             page._run()
         self.assertTrue(confirm.called, page.error.text())
         return confirm.call_args.args[0].parameters
+
+    def test_write_off_review_defaults_to_test_and_confirms_selected_files_and_mode(self):
+        page = self.page("write_off_activity")
+        output = self.root / "activity.xlsx"
+        page.inputs["output_file"].setText(str(output))
+        self.assertEqual(page.mode.currentData(), "TEST")
+        self.assertTrue(page.production_warning.isHidden())
+        page.mode.setCurrentIndex(page.mode.findData("PROD"))
+        self.assertFalse(page.production_warning.isHidden())
+        with patch.object(page, "_confirm", return_value=False) as confirm:
+            page._run()
+        context = confirm.call_args.args[0]
+        self.assertEqual(context.mode, WorkflowMode.PRODUCTION)
+        self.assertEqual(context.parameters, {"cwid_file": self.root / "cwid_file.xlsx", "output_file": output})
+        self.assertFalse(output.exists())
 
     def test_reopening_forms_uses_current_term_month_fiscal_and_tax_year(self):
         # The registry stays imported throughout; only the workstation date changes.

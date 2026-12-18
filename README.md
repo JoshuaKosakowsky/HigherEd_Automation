@@ -132,6 +132,10 @@ As of 0.30.37, the default output is the current fiscal year and period under
 `Collections\W&F\Quarterly Recon` in shared Mines OneDrive.
 See the [W&F workflow guide](data_processing/wf_mines_balance_recon/README.md).
 
+Administrators can run [Write-Off Activity Review](query/AR/activity/README.md)
+to look up the latest TSAAREV Transaction Date for CWIDs in column A of an
+Excel workbook. The review leaves eligibility decisions and Banner records unchanged.
+
 Administrators can run **Historical Trends** with direct PROD Insights extraction,
 checked monthly pages, and separate annual source CSVs. It uses July–June Feed
 Dates and preserves the existing analysis. **Refresh Banner Detail Codes**

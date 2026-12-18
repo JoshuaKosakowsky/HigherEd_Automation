@@ -891,6 +891,21 @@ Adding a workflow should usually require a `WorkflowDefinition` and a thin
 adapter that calls its reusable Python API. Do not put business rules in page or
 button callbacks.
 
+## Write-Off Activity Review (administrator)
+
+Under **Accounts Receivable**, `write_off_activity` accepts a local .xlsx or
+.xlsm file. The first worksheet's column A contains CWIDs as values, optionally
+headed CWID. Store leading zeros as text. The app ignores other columns and
+blank rows. Select a new .xlsx path in an approved folder. TEST is the default.
+Production requires explicit confirmation and reads only the requested accounts.
+
+The **Latest Activity** table preserves source order, duplicates and row
+numbers. Filter **Lookup Status** for missing or ambiguous accounts and
+incomplete dates. **Days Since** measures calendar days from the latest known
+Transaction Date to the workstation run date. Future dates give negative values.
+It does not measure the age of an unpaid balance or decide write-off eligibility.
+See [activity SQL and examples](../../query/AR/activity/README.md).
+
 ## Historical Trends (administrator)
 
 Historical Trends is registered in Accounts Receivable for administrators. It

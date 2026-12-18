@@ -89,6 +89,23 @@ def _defer_runner(service: str, function: str) -> WorkflowRunner:
 
 WORKFLOWS: tuple[WorkflowDefinition, ...] = (
     WorkflowDefinition(
+        workflow_id="write_off_activity", name="Write-Off Activity Review",
+        description="Look up the latest TSAAREV Transaction Date across all charges and payments for each uploaded CWID. Review eligibility separately.",
+        category="Accounts Receivable",
+        runner=_defer_runner("write_off_activity", "run_write_off_activity"),
+        administrator_only=True, cancellable=True,
+        supported_modes=(WorkflowMode.TEST, WorkflowMode.PRODUCTION),
+        production_warning="Reads the listed accounts in PROD Insights and saves a review workbook. No Banner records are changed.",
+        parameters=(
+            ParameterDefinition(key="cwid_file", label="CWID list", kind=ParameterKind.INPUT_FILE,
+                file_types=(("Excel workbooks", "*.xlsx *.xlsm"),),
+                help_text="Use column A of the first worksheet, with or without a CWID header. Paste values and store IDs with leading zeros as text."),
+            ParameterDefinition(key="output_file", label="Save activity review as", kind=ParameterKind.OUTPUT_FILE,
+                file_types=(("Excel workbook", "*.xlsx"),), default_extension=".xlsx",
+                help_text="Choose a new .xlsx filename in an approved folder for student account data."),
+        ),
+    ),
+    WorkflowDefinition(
         workflow_id="csmf_loans", name="CSMF Recon",
         description="Build Foundation journal drafts, loan worksheets, Current Period Activity, and Current FY Activity.",
         category="Accounts Receivable", cancellable=True,
