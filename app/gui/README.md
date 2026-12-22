@@ -891,6 +891,21 @@ Adding a workflow should usually require a `WorkflowDefinition` and a thin
 adapter that calls its reusable Python API. Do not put business rules in page or
 button callbacks.
 
+## 1098-T Reconciliation (administrator)
+
+Under **Accounts Receivable**, open **1098-T Reconciliation**. Select a local
+.xlsx or .xlsm workbook with CWIDs in the first worksheet's column A. An optional
+CWID header is supported. Paste IDs as values and store leading zeros as text.
+Review the calendar tax year, select TEST or PROD and choose a new .xlsx output
+in an approved location. TEST is the default. PROD requires explicit confirmation.
+
+The **Reconciliation** tab retains uploaded order and source rows. Filter
+**Overall Status** for **Review** and check **Review Notes**. Each difference
+is the signed TSAAREV total minus TSATAXN. **Explained by carryover** applies
+only to a full Box 1 difference. The four box tabs list qualifying transactions
+once per distinct CWID in each box. The summary shows the graduate and half-time
+indicators as reported. See [data checks and examples](../../query/AR/tax_1098t/README.md).
+
 ## Write-Off Activity Review (administrator)
 
 Under **Accounts Receivable**, `write_off_activity` accepts a local .xlsx or

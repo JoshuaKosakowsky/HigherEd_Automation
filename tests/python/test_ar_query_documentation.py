@@ -20,6 +20,7 @@ class AccountsReceivableQueryDocumentationTests(unittest.TestCase):
             "loans": "validate_loan_schema.sql",
             "holds": "validate_hold_schema.sql",
             "term_corrections": "validate_term_corrections_schema.sql",
+            "tax_1098t": "validate_1098t_schema.sql",
             "canadian_tax": "validate_canadian_tax_schema.sql",
             "late_fees": "validate_late_fee_schema.sql",
             "sfra": "validate_sfra_schema.sql",

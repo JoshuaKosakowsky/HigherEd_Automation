@@ -132,6 +132,11 @@ As of 0.30.37, the default output is the current fiscal year and period under
 `Collections\W&F\Quarterly Recon` in shared Mines OneDrive.
 See the [W&F workflow guide](data_processing/wf_mines_balance_recon/README.md).
 
+Administrators can run [1098-T Reconciliation](query/AR/tax_1098t/README.md)
+under Accounts Receivable. Upload an Excel CWID list, select the calendar tax
+year and choose TEST or PROD. The review workbook compares four TSAAREV totals
+to TSATAXN and shows which transactions and carryover explain the amounts.
+
 Administrators can run [Write-Off Activity Review](query/AR/activity/README.md)
 to look up the latest TSAAREV Transaction Date for CWIDs in column A of an
 Excel workbook. The review leaves eligibility decisions and Banner records unchanged.

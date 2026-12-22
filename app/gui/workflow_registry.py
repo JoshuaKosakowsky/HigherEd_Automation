@@ -36,6 +36,11 @@ def _previous_month_end() -> date:
     return date.today().replace(day=1) - timedelta(days=1)
 
 
+def _review_tax_year() -> int:
+    today = date.today()
+    return today.year - (today.month < 9)
+
+
 def _last_completed_fiscal_year() -> str:
     today = date.today()
     return str(today.year - (today.month < 7))
@@ -103,6 +108,26 @@ WORKFLOWS: tuple[WorkflowDefinition, ...] = (
             ParameterDefinition(key="output_file", label="Save activity review as", kind=ParameterKind.OUTPUT_FILE,
                 file_types=(("Excel workbook", "*.xlsx"),), default_extension=".xlsx",
                 help_text="Choose a new .xlsx filename in an approved folder for student account data."),
+        ),
+    ),
+    WorkflowDefinition(
+        workflow_id="tax_1098t", name="1098-T Reconciliation",
+        description="Compare TSAAREV activity to TSATAXN Boxes 1, 4, 5 and 6. Review carryover and transaction details by CWID.",
+        category="Accounts Receivable",
+        runner=_defer_runner("tax_1098t", "run_tax_1098t"),
+        administrator_only=True, cancellable=True,
+        supported_modes=(WorkflowMode.TEST, WorkflowMode.PRODUCTION),
+        production_warning="Reads the listed accounts and tax records in PROD Insights. No Banner records are changed.",
+        parameters=(
+            ParameterDefinition(key="cwid_file", label="CWID list", kind=ParameterKind.INPUT_FILE,
+                file_types=(("Excel workbooks", "*.xlsx *.xlsm"),),
+                help_text="Use column A on the first worksheet, with an optional CWID header. Paste values and store leading zeros as text."),
+            ParameterDefinition(key="tax_year", label="Calendar tax year", kind=ParameterKind.INTEGER,
+                minimum=1900, maximum=9998, default_factory=_review_tax_year,
+                help_text="Defaults to the previous year through August and the current year from September. Transactions use January through December."),
+            ParameterDefinition(key="output_file", label="Save reconciliation as", kind=ParameterKind.OUTPUT_FILE,
+                file_types=(("Excel workbook", "*.xlsx"),), default_extension=".xlsx",
+                help_text="Choose a new .xlsx file in an approved folder for student account data."),
         ),
     ),
     WorkflowDefinition(
