@@ -72,7 +72,8 @@ Ordinary invoice text alone is ignored. No confidence level files a PDF.
   line as a unit. A printed signature label can locate a proposed signing area.
   Missing or inaccurate suggestions require manual correction. Use the page
   controls and zoom, select a box type and drag to draw, drag a box to move it,
-  or drag a corner to resize. Delete and undo are available before approval.
+  or drag a corner to resize. Click a box and press **Delete** or choose
+  **Delete selected** to remove it. **Undo** restores the last edit.
   **Skip for now** advances to the next selected scan without saving a copy.
 - Inspect backup pages and the opaque **Redacted preview**. If a single scan
   contains separate checks or unrelated documents, separate the packet before

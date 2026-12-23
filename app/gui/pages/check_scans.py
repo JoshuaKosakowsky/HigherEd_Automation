@@ -60,6 +60,7 @@ class PageCanvas(QWidget):
         self.drag = None
         self.original_marks = []
         self.scale = 1.5
+        self.setFocusPolicy(Qt.FocusPolicy.ClickFocus)
         self.setMouseTracking(True)
 
     def load(self, source, page):
@@ -126,6 +127,13 @@ class PageCanvas(QWidget):
         point = event.position()
         return QPointF(min(1., max(0., point.x()/self.width())),
                        min(1., max(0., point.y()/self.height())))
+
+    def keyPressEvent(self, event) -> None:
+        if event.key() == Qt.Key.Key_Delete and self.drag is None and not self.review.preview.isChecked():
+            self.review.remove()
+            event.accept()
+            return
+        super().keyPressEvent(event)
 
     def mousePressEvent(self, event):
         if event.button() != Qt.MouseButton.LeftButton or self.review.preview.isChecked():
@@ -242,7 +250,7 @@ class CheckReview(QDialog):
         edit.addWidget(self.kind)
         edit.addWidget(QLabel("Drag inside to move. Drag a corner to resize."))
         edit.addStretch()
-        control("Delete selected", self.remove, edit)
+        control("Delete selected", self.remove, edit).setToolTip("Click a box and press Delete to remove it.")
         control("Undo", self.undo, edit)
         self.preview.toggled.connect(lambda _: self.canvas.update())
         form = QFormLayout()

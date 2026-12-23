@@ -687,6 +687,58 @@ assert not ctypes.windll.kernel32.GetConsoleWindow()
         ScanIntake(self.queue).poll()
         self.assertEqual(len(self.queue.records(True)), 1)
 
+    def test_delete_key_removes_only_selected_redaction_and_preserves_field_editing(self):
+        os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+        from PySide6.QtCore import Qt
+        from PySide6.QtTest import QTest
+        from PySide6.QtWidgets import QApplication
+        from app.gui.pages.check_scans import CheckReview
+
+        app = QApplication.instance() or QApplication([])
+        (self.inbox / "marks.pdf").write_bytes(packet(picture(True)))
+        self.index(ScanIntake(self.queue, lambda _: []))
+        record, = self.queue.records()
+        view = CheckReview(None, self.queue, record)
+        self.addCleanup(view.close)
+        view.show()
+        app.processEvents()
+        marks = [Mark(0, "MICR", Box(.1, .8, .9, .95)), Mark(0, "Signature", Box(.6, .5, .9, .7))]
+        view.marks = marks.copy()
+        view.issuer.setText("Example LLC")
+        view.number.setText("000482")
+        canvas = view.canvas
+        canvas.fit()
+
+        for mark, field in zip(marks, (view.issuer, view.number)):
+            point = canvas.box_rect(mark.box).center().toPoint()
+            QTest.mouseClick(canvas, Qt.MouseButton.LeftButton, pos=point)
+            field.setFocus()
+            previous = field.text()
+            field.setCursorPosition(0)
+            QTest.keyClick(app.focusWidget(), Qt.Key.Key_Delete)
+            self.assertEqual(field.text(), previous[1:])
+            self.assertEqual(view.marks, marks)
+            view.confirm.setChecked(True)
+            self.assertTrue(view.approve.isEnabled())
+
+            QTest.mousePress(canvas, Qt.MouseButton.LeftButton, pos=point)
+            self.assertIs(app.focusWidget(), canvas)
+            QTest.keyClick(canvas, Qt.Key.Key_Delete)
+            self.assertEqual(view.marks, marks)
+            QTest.mouseRelease(canvas, Qt.MouseButton.LeftButton, pos=point)
+            view.preview.setChecked(True)
+            QTest.keyClick(canvas, Qt.Key.Key_Delete)
+            self.assertEqual(view.marks, marks)
+            view.preview.setChecked(False)
+            QTest.keyClick(app.focusWidget(), Qt.Key.Key_Delete)
+            QTest.keyClick(app.focusWidget(), Qt.Key.Key_Delete)
+            self.assertEqual(view.marks, [other for other in marks if other != mark])
+            self.assertFalse(view.confirm.isChecked())
+            self.assertFalse(view.approve.isEnabled())
+            self.assertIn(mark.kind, view.approval_status.text())
+            view.undo()
+            self.assertEqual(view.marks, marks)
+
     def test_review_explains_approval_requirements_before_saving(self):
         os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
         from PySide6.QtCore import Qt
