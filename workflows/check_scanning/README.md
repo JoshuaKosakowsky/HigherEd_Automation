@@ -60,8 +60,9 @@ Ordinary invoice text alone is ignored. No confidence level files a PDF.
   items. Reopen a filed scan to correct its redactions. When the desired
   filename exists, approval adds a number such as `(2)` to the new copy.
 - Filter by filename or sort the list by filename or scan date. Check the files
-  you want to process and choose **Review queue**. **Select shown** checks
-  the visible files. Checked files stay selected through filtering and sorting.
+  you want to process and choose **Review queue**. **Select All** checks
+  every file in the filtered list. Selections persist through filtering and
+  sorting. **Deselect All** clears every selection, including hidden files.
   Double-click a file to review it on its own.
 - The review opens maximized at 150% zoom. Both the queue and review windows
   have standard minimize, maximize and restore controls. Restore a window

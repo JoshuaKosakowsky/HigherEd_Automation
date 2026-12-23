@@ -390,8 +390,10 @@ class CheckInbox(QDialog):
         self.sort_order.setAccessibleName("Sort scans")
         self.sort_order.addItems(["Oldest first", "Newest first", "Filename"])
         controls.addWidget(self.sort_order)
-        self.select_shown_button = control("Select shown", self.select_shown, controls)
-        self.clear_selection_button = control("Clear selection", self.clear_selection, controls)
+        self.select_shown_button = control("Select All", self.select_shown, controls)
+        self.select_shown_button.setToolTip("Select every scan in the current filtered list.")
+        self.clear_selection_button = control("Deselect All", self.clear_selection, controls)
+        self.clear_selection_button.setToolTip("Clear all selections, including scans hidden by filters.")
         layout.addLayout(controls)
         layout.addWidget(label("Check the files you want to review, or double-click to review one."))
         self.listing = QListWidget()
@@ -473,7 +475,7 @@ class CheckInbox(QDialog):
         count = len(self.checked)
         self.open_button.setText(f"Review queue ({count})" if count else "Review queue")
         self.open_button.setEnabled(bool(count))
-        self.select_shown_button.setEnabled(bool(self.visible_items))
+        self.select_shown_button.setEnabled(any(key not in self.checked for key in self.visible_items))
         self.clear_selection_button.setEnabled(bool(count))
         self.not_a_check_button.setEnabled(
             item is not None and item.data(Qt.ItemDataRole.UserRole)["status"] != "Unrelated"
