@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from pathlib import Path
 import sqlite3
 import subprocess
 import sys
 
-from PySide6.QtCore import QFile, QPointF, QRectF, QSignalBlocker, Qt, QTimer
+from PySide6.QtCore import QEvent, QFile, QPointF, QRectF, QSignalBlocker, Qt, QTimer
 from PySide6.QtGui import QColor, QImage, QPainter, QPen
 from PySide6.QtWidgets import (
     QApplication, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFormLayout,
@@ -15,9 +16,9 @@ from PySide6.QtWidgets import (
     QPlainTextEdit, QPushButton, QScrollArea, QVBoxLayout, QWidget,
 )
 
-from app.gui.services.check_scanning import start_check_scan_process
+from app.gui.services.check_scanning import recycle_scans, start_check_scan_process
 from app.gui.theme import apply_theme, label
-from shared.mines_paths import get_papercut_scan_directory
+from shared.mines_paths import MinesPathError, get_papercut_scan_directory
 from workflows.check_scanning.detection import Box, Mark
 from workflows.check_scanning.documents import page_count, page_pixels
 from workflows.check_scanning.intake import (
@@ -43,6 +44,13 @@ def recycle_file(path: Path) -> bool:
     return recycled
 
 
+@dataclass(frozen=True)
+class SkippedScan:
+    name: str
+    reason: str = ""
+    digest: str | None = None
+
+
 class PageCanvas(QWidget):
     def __init__(self, review):
         super().__init__()
@@ -51,7 +59,7 @@ class PageCanvas(QWidget):
         self.selected = None
         self.drag = None
         self.original_marks = []
-        self.scale = 1.0
+        self.scale = 1.5
         self.setMouseTracking(True)
 
     def load(self, source, page):
@@ -59,7 +67,7 @@ class PageCanvas(QWidget):
         h, w = pixels.shape[:2]
         self.image = QImage(pixels.data, w, h, pixels.strides[0], QImage.Format.Format_BGR888).copy()
         self.selected = self.drag = None
-        self.fit()
+        self.zoom(1)
 
     def fit(self):
         size = self.review.scroll.viewport().size()
@@ -67,11 +75,29 @@ class PageCanvas(QWidget):
                          max(200, size.height()-5) / self.image.height())
         self.zoom(1)
 
-    def zoom(self, factor):
+    def zoom(self, factor, anchor=None):
+        scroll = self.review.scroll
+        if anchor is None:
+            anchor = scroll.viewport().rect().center()
+        point = self.mapFrom(scroll.viewport(), anchor)
+        old_scale = self.scale
         self.scale = max(.05, min(4, self.scale * factor))
         self.setFixedSize(max(1, round(self.image.width()*self.scale)),
                           max(1, round(self.image.height()*self.scale)))
+        ratio = self.scale / old_scale
+        scroll.horizontalScrollBar().setValue(round(point.x() * ratio - anchor.x()))
+        scroll.verticalScrollBar().setValue(round(point.y() * ratio - anchor.y()))
+        self.review.zoom_label.setText(f"{self.scale:.0%}")
         self.update()
+
+    def eventFilter(self, obj, event):
+        if event.type() == QEvent.Type.Wheel and event.modifiers() & Qt.KeyboardModifier.ControlModifier:
+            delta = event.angleDelta().y() or event.pixelDelta().y()
+            if delta and self.drag is None:
+                anchor = obj.mapTo(self.review.scroll.viewport(), event.position().toPoint())
+                self.zoom(1.15 ** (delta / 120), anchor)
+            return True
+        return super().eventFilter(obj, event)
 
     def box_rect(self, box):
         return QRectF(box.left*self.width(), box.top*self.height(),
@@ -176,7 +202,7 @@ class CheckReview(QDialog):
         self.marks, self.history, self.visited = finding.marks, [], set()
         self.page = 0
         self.setWindowTitle("Review check and backup pages")
-        self.resize(1050, 850)
+        self.setWindowState(Qt.WindowState.WindowFullScreen)
         layout = QVBoxLayout(self)
         if progress:
             layout.addWidget(label(progress))
@@ -192,14 +218,19 @@ class CheckReview(QDialog):
         self.next = control("Next page", lambda: self.show_page(self.page+1), toolbar)
         toolbar.addStretch()
         control("Fit page", lambda: self.canvas.fit(), toolbar)
-        control("Zoom in", lambda: self.canvas.zoom(1.3), toolbar)
         control("Zoom out", lambda: self.canvas.zoom(1/1.3), toolbar)
+        self.zoom_label = QLabel()
+        self.zoom_label.setToolTip("Ctrl + mouse wheel to zoom")
+        toolbar.addWidget(self.zoom_label)
+        control("Zoom in", lambda: self.canvas.zoom(1.3), toolbar)
         self.preview = QCheckBox("Redacted preview")
         toolbar.addWidget(self.preview)
         self.scroll = QScrollArea()
         self.scroll.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.canvas = PageCanvas(self)
         self.scroll.setWidget(self.canvas)
+        self.scroll.viewport().installEventFilter(self.canvas)
+        self.canvas.installEventFilter(self.canvas)
         layout.addWidget(self.scroll, 1)
         edit = QHBoxLayout()
         layout.addLayout(edit)
@@ -221,7 +252,7 @@ class CheckReview(QDialog):
         form.addRow("Company / issuer", self.issuer)
         form.addRow("Check number", self.number)
         self.destination = QLabel(textFormat=Qt.TextFormat.PlainText, wordWrap=True)
-        form.addRow("Test copy", self.destination)
+        form.addRow("Save to", self.destination)
         self.approval_status = label("", "warning")
         layout.addWidget(self.approval_status)
         self.confirm = QCheckBox("I reviewed every page, the MICR and signature coverage, and the filename.")
@@ -233,27 +264,29 @@ class CheckReview(QDialog):
         if record["status"] == "Unrelated":
             not_a_check.setEnabled(False)
             not_a_check.setToolTip("This scan is already marked unrelated.")
+        control("Back to queue", self.reject, actions)
         actions.addStretch()
         self.approve = control("Approve && Next", self.save, actions)
         for signal in (self.issuer.textChanged, self.number.textChanged):
             signal.connect(self.review_changed)
         self.confirm.toggled.connect(self.update_approval)
         self.show_page(0)
-        QTimer.singleShot(0, self.canvas.fit)
 
     def review_changed(self, *_):
         self.confirm.setChecked(False)
         self.update_approval()
 
     def update_approval(self):
-        directory = check_scan_output_directory()
         issues = []
         try:
             target = review_output_path(self.record, self.issuer.text(), self.number.text())
             self.destination.setText(str(target))
         except ValueError as exc:
-            self.destination.setText(str(directory))
+            self.destination.setText(str(check_scan_output_directory()))
             issues.append(str(exc))
+        except (MinesPathError, OSError):
+            self.destination.setText("Unavailable")
+            issues.append("Check that your OneDrive filing folder is accessible.")
         if len(self.visited) != self.count:
             issues.append("Open each remaining page before approving.")
         missing = missing_redactions(self.marks)
@@ -268,6 +301,8 @@ class CheckReview(QDialog):
 
     def show_page(self, page):
         self.canvas.load(self.source, page)
+        self.scroll.horizontalScrollBar().setValue(0)
+        self.scroll.verticalScrollBar().setValue(0)
         self.page = page
         self.visited.add(page)
         self.prev.setEnabled(page > 0)
@@ -294,8 +329,12 @@ class CheckReview(QDialog):
         if not self.approve.isEnabled():
             return
         try:
-            self.filing = self.queue.file(self.record, self.marks, self.issuer.text(), self.number.text())
+            self.filing = self.queue.file(
+                self.record, self.marks, self.issuer.text(), self.number.text(),
+                expected_output=Path(self.destination.text()),
+            )
         except (ValueError, OSError, RuntimeError, sqlite3.Error) as exc:
+            self.review_changed()
             QMessageBox.warning(self, "Check was not filed", str(exc))
             return
         self.accept()
@@ -530,10 +569,11 @@ class CheckInbox(QDialog):
         for index, key in enumerate(keys, 1):
             record = self.records_by_key.get(key)
             if record is None:
-                skipped.append(f"{key[0]} (scan changed or is unavailable)")
+                skipped.append(SkippedScan(key[0], "scan changed or is unavailable"))
                 continue
+            skip_digest = record["digest"] if is_pending_review(record) else None
             if decode_finding(record).status == "Multiple check pages":
-                skipped.append(f"{record['name']} (multiple check faces)")
+                skipped.append(SkippedScan(record["name"], "multiple check faces", skip_digest))
                 self.checked.discard(key)
                 continue
             try:
@@ -543,7 +583,7 @@ class CheckInbox(QDialog):
                     classify=self.mark_unrelated,
                 )
             except (OSError, ValueError, RuntimeError):
-                skipped.append(f"{record['name']} (scan could not be opened)")
+                skipped.append(SkippedScan(record["name"], "scan could not be opened", skip_digest))
                 self.checked.discard(key)
                 continue
             viewer.exec()
@@ -552,7 +592,7 @@ class CheckInbox(QDialog):
             elif viewer.marked_unrelated:
                 unrelated.append(record["name"])
             elif viewer.skipped:
-                skipped.append(record["name"])
+                skipped.append(SkippedScan(record["name"], digest=skip_digest))
             else:
                 viewer.deleteLater()
                 return
@@ -563,10 +603,10 @@ class CheckInbox(QDialog):
         self.show_completion(skipped, unrelated)
         self.accept()
 
-    def show_completion(self, skipped: list[str], unrelated: list[str]):
+    def show_completion(self, skipped: list[SkippedScan], unrelated: list[str]):
         dialog = QDialog(self)
         dialog.setWindowTitle("Queue complete")
-        dialog.resize(680, 420)
+        dialog.resize(760, 500)
         layout = QVBoxLayout(dialog)
         count = len(self.saved)
         caption = "check saved as a redacted PDF" if count == 1 else "checks saved as redacted PDFs"
@@ -580,50 +620,73 @@ class CheckInbox(QDialog):
         details = [f"{filing.source_name} → {filing.output.name}" for filing in self.saved]
         if unrelated:
             details.extend(["", "Marked unrelated", *unrelated])
+        if details:
+            files = QPlainTextEdit("\n".join(details).strip())
+            files.setReadOnly(True)
+            files.setAccessibleName("Scan results and filenames")
+            layout.addWidget(files)
+
+        saved = {filing.source_name: filing for filing in self.saved}
+        choices = QListWidget()
+        choices.setAccessibleName("Skipped scans to delete")
+        selectable = any(scan.digest and scan.name not in saved for scan in skipped)
         if skipped:
-            details.extend(["", "Skipped", *skipped])
-        files = QPlainTextEdit("\n".join(details))
-        files.setReadOnly(True)
-        files.setAccessibleName("Scan results and filenames")
-        layout.addWidget(files)
+            layout.addWidget(label("Skipped scans"))
+            if selectable:
+                layout.addWidget(label("Check only bad scans to delete. Skipped scans have no new redacted copy."))
+            for scan in skipped:
+                item = QListWidgetItem(f"{scan.name} ({scan.reason})" if scan.reason else scan.name)
+                if scan.digest and scan.name not in saved:
+                    item.setData(Qt.ItemDataRole.UserRole, scan)
+                    item.setCheckState(Qt.CheckState.Unchecked)
+                else:
+                    item.setFlags(item.flags() & ~Qt.ItemFlag.ItemIsUserCheckable)
+                choices.addItem(item)
+            layout.addWidget(choices)
+        include_saved = QCheckBox("Delete originals for saved checks")
+        include_saved.setChecked(bool(saved))
+        if saved and selectable:
+            layout.addWidget(include_saved)
+
         buttons = QDialogButtonBox()
-        keep_label = "Keep originals and close" if self.saved else "Close"
+        keep_label = "Keep all originals and close" if saved or selectable else "Close"
         keep = buttons.addButton(keep_label, QDialogButtonBox.ButtonRole.AcceptRole)
         keep.setObjectName("primary")
         keep.setDefault(True)
         keep.clicked.connect(dialog.accept)
-        if self.saved:
-            delete = buttons.addButton("Delete originals and close", QDialogButtonBox.ButtonRole.DestructiveRole)
+        if saved or selectable:
+            layout.addWidget(label("Confirming deletion moves the selected PaperCut originals to the Recycle Bin."))
+            delete = buttons.addButton("", QDialogButtonBox.ButtonRole.DestructiveRole)
             delete.setAutoDefault(False)
-            delete.clicked.connect(lambda: self.recycle_originals(dialog))
+            selected_skips = {}
+
+            def update_count():
+                selected_skips.clear()
+                for index in range(choices.count()):
+                    item = choices.item(index)
+                    if item.checkState() == Qt.CheckState.Checked:
+                        scan = item.data(Qt.ItemDataRole.UserRole)
+                        selected_skips[scan.name] = scan.digest
+                total = len(selected_skips) + (len(saved) if include_saved.isChecked() else 0)
+                noun = "original" if total == 1 else "originals"
+                delete.setText(f"Confirm deletion of {total} {noun}")
+                delete.setEnabled(total > 0)
+
+            choices.itemChanged.connect(update_count)
+            include_saved.toggled.connect(update_count)
+            update_count()
+            delete.clicked.connect(lambda: self.recycle_originals(
+                dialog, saved if include_saved.isChecked() else {}, selected_skips,
+            ))
         layout.addWidget(buttons)
         keep.setFocus()
         dialog.exec()
 
-    def recycle_originals(self, dialog: QDialog):
-        originals = {filing.source_name: filing for filing in self.saved}
-        count = len(originals)
-        scans = "original scan" if count == 1 else "original scans"
-        answer = QMessageBox.question(
-            dialog, "Delete original scans?",
-            f"Move {count} {scans} from PaperCut to the Recycle Bin? "
-            "Keep the originals if you may need to redo the redactions.",
-            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
-            QMessageBox.StandardButton.Cancel,
-        )
-        if answer != QMessageBox.StandardButton.Yes:
-            return
-
-        kept = []
-        for name, filing in originals.items():
-            try:
-                original = self.queue.original_for_recycling(filing)
-                if not recycle_file(original):
-                    kept.append(f"{name} — Could not move this scan to the Recycle Bin.")
-            except ValueError as error:
-                kept.append(f"{name} — {error}")
-            except (OSError, sqlite3.Error):
-                kept.append(f"{name} — The original scan could not be verified or moved.")
+    def recycle_originals(self, dialog: QDialog, saved: dict[str, FiledScan], skipped: dict[str, str]):
+        count = len(saved) + len(skipped)
+        verified, kept = self.queue.recycling_batch(saved, skipped)
+        for path in recycle_scans(verified):
+            kept.append(f"{path.name} — Could not move this scan to the Recycle Bin.")
         if kept:
             warning = QMessageBox(QMessageBox.Icon.Warning, "Some originals were kept",
                                   f"Moved {count - len(kept)} of {count} originals to the Recycle Bin.",

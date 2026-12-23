@@ -323,7 +323,7 @@ missing files needs investigation rather than repeated reinstallations.
 
 For incoming checks, **Cashier Tools → Check Scan Review** opens the PaperCut
 intake and approval queue. See the [check scan workflow](workflows/check_scanning/README.md)
-for workstation setup and the local pilot destination.
+for workstation setup, OneDrive filing locations and batch cleanup.
 
 The report watcher uses PowerShell/Windows Forms independently of Qt. For an
 RDC failure, check the exact downloaded filename, the employee's access to the

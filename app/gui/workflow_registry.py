@@ -360,7 +360,7 @@ WORKFLOWS: tuple[WorkflowDefinition, ...] = (
     WorkflowDefinition(
         workflow_id="check_scan_review", name="Check Scan Review", category="Cashier Tools",
         description="Review incoming PaperCut PDFs, adjust MICR and signature redactions, "
-                    "and save an approved test copy under Documents / Tests.",
+                    "and save approved copies to CASHNet or the PaperCut Redacted folder.",
         runner=_defer_runner("check_scanning", "run_check_scanning"),
     ),
     WorkflowDefinition(

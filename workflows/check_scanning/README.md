@@ -26,8 +26,10 @@ For background intake, run `setup/setup_report_filing_watcher.ps1 -CheckScans`
 once under the cashier's Windows login. This installs and starts a separate
 limited, per-user scheduled task.
 
-The pilot queue is stored at
-`%LOCALAPPDATA%/HigherEdAutomation/check-scanning/pilot-queue.sqlite3`.
+The OneDrive filing queue is stored at
+`%LOCALAPPDATA%/HigherEdAutomation/check-scanning/queue.sqlite3`.
+The first run indexes the PaperCut inbox again. It uses a fresh filing history
+so a pilot copy in `Documents/Tests` cannot count as a OneDrive filing.
 It stores source filenames, change information, content fingerprints, status,
 suggested company and serial, boxes, and filing receipts. Page images, full OCR
 text, MICR contents and signatures are not stored in the queue. A renamed copy
@@ -53,23 +55,23 @@ Ordinary invoice text alone is ignored. No confidence level files a PDF.
 - For a mistakenly **Filed** scan, **Not a check** asks you to confirm the
   correction. It moves recorded copies from the filing folder to the Recycle
   Bin if they still match the saved files. Review any copies the app reports
-  it could not verify or recycle. Older numbered pilot copies saved before
-  repeat filings were recorded may need manual cleanup.
+  it could not verify or recycle.
 - **Show all scans** also reveals unrelated, previously dismissed, and filed
-  items. During the pilot, reopen a filed scan to test another redaction. When
-  the desired filename exists, approval adds a number such as `(2)` to the new
-  test copy.
+  items. Reopen a filed scan to correct its redactions. When the desired
+  filename exists, approval adds a number such as `(2)` to the new copy.
 - Filter by filename or sort the list by filename or scan date. Check the files
   you want to process and choose **Review queue**. **Select shown** checks
   the visible files. Checked files stay selected through filtering and sorting.
   Double-click a file to review it on its own.
+- The review opens full screen at 150%. Hold **Ctrl** and scroll over the
+  page to zoom around the pointer. Scroll normally to move through the page.
+  **Fit page** shows the whole sheet. **Back to queue** returns to the picker.
 - Verify the issuer and printed check number. A suggested MICR box covers the
   line as a unit. A printed signature label can locate a proposed signing area.
   Missing or inaccurate suggestions require manual correction. Use the page
   controls and zoom, select a box type and drag to draw, drag a box to move it,
   or drag a corner to resize. Delete and undo are available before approval.
-  **Skip for now** advances to the next selected scan and leaves the skipped
-  file available for a future review.
+  **Skip for now** advances to the next selected scan without saving a copy.
 - Inspect backup pages and the opaque **Redacted preview**. If a single scan
   contains separate checks or unrelated documents, separate the packet before
   filing. Multiple detected check pages are held for manual handling.
@@ -80,21 +82,36 @@ Ordinary invoice text alone is ignored. No confidence level files a PDF.
 - **Approve & Next** follows the batch selected when review started, including
   any previously filed scans explicitly selected for retesting. **Queue complete**
   shows the count and filenames of the saved copies, their destination, and
-  any skipped or unrelated scans. **Keep originals and close** is the default.
-  **Delete originals and close** asks for confirmation, then moves the approved
-  originals to the Recycle Bin after verifying the original and its redacted
-  copy still match the approval. The summary reports any originals it could
-  not move. Closing it ends the review session.
+  any skipped or unrelated scans. **Keep all originals and close** is the default.
+- To discard a bad scan, check it under **Skipped scans**. Only pending
+  scans are selectable. Clear **Delete originals for saved checks** to
+  discard only the checked skips. For example, two approved
+  checks and one skipped scan start with two originals selected. Selecting
+  the skipped scan increases the count to three.
+- **Confirm deletion** shows the count and sends the selected originals to
+  the Recycle Bin in one Windows operation. The app checks each original
+  against the reviewed file and each saved PDF against its filing receipt.
+  A skipped scan has no new copy to verify. The summary reports files that
+  could not be verified or moved.
 
-## Pilot output
+## OneDrive output
 
-Approval saves to `Documents/Tests` under the signed-in user's home directory.
-The app shows the full path before approval and creates the folder on first
-save. For the synthetic issuer Example Company and serial 000482, Windows saves:
+The app shows the full destination before approval and creates missing
+folders on first save. The workstation's filing date determines the fiscal
+year using the July rollover. For example, June 30, 2026 uses `FY26` and
+July 1, 2026 uses `FY27`. With the Controller library present, a July filing
+for Example Company and serial 000482 goes here.
 
 ```text
-%USERPROFILE%/Documents/Tests/Example Company - 000482.pdf
+%OneDriveCommercial%/GRP-Office of the Controller - Documents/Accounting/Accounting (Shared)/CASHIER/CASHNet Copies/FY27/Example Company - 000482.pdf
 ```
+
+If the Controller library itself is absent, the destination is
+`%OneDriveCommercial%/Apps/Scans for PaperCut MF/Redacted`. This subfolder
+is outside the top-level intake. An existing Controller library with a
+missing fiscal-year folder uses the shared path. A write failure there
+leaves the scan open for review. OneDrive handles synchronization after
+the app saves the local file.
 
 Approval checks the source fingerprint,
 renders each displayed page onto new pixels, blacks out the selected areas, and
@@ -102,13 +119,7 @@ embeds only those resulting images in a fresh PDF. This deliberately removes
 text layers, attachments and interactivity throughout the packet, including
 backup pages. Page sizes and order are preserved. The staged copy is reopened
 to verify its page count before publication. Existing destination files are
-never overwritten. During the pilot, choose **Keep originals and close** when
-you want to reopen a scan for another redaction test.
-
-After pilot approval, the planned shared destination is the Controller's
-`Accounting/Accounting (Shared)/CASHIER/CASHNet Copies/FYxx` folder. The
-production queue will start with its own filing history so pilot copies do
-not count as shared filings.
+never overwritten. Keep originals to make later redaction changes possible.
 
 For workstation acceptance, use synthetic small checks, full-sheet stubs,
 check-plus-backup packets, ordinary invoices, rotated or faint scans, and two

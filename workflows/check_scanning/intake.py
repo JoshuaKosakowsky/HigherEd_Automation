@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from contextlib import closing, contextmanager
 from dataclasses import asdict, dataclass
+from datetime import date
 import hashlib
 from itertools import count
 import json
@@ -15,6 +16,9 @@ import sqlite3
 import tempfile
 from time import monotonic
 
+from shared.mines_paths import (
+    MinesPathError, get_cashnet_copies_directory, get_controller_documents_directory, get_papercut_scan_directory,
+)
 from shared.user_settings import get_user_settings_path
 from .detection import NEEDS_REVIEW, Box, Finding, Mark
 from .documents import inspect_pdf, local_ocr, page_count, redact_pdf
@@ -24,12 +28,17 @@ def queue_path() -> Path:
     settings = get_user_settings_path()
     if settings is None:
         raise ValueError("Local app data is unavailable for this login.")
-    # Keep pilot approvals out of the filing history used when shared filing opens.
-    return settings.parent / "check-scanning" / "pilot-queue.sqlite3"
+    # Documents/Tests pilot receipts cannot establish that a OneDrive copy was filed.
+    return settings.parent / "check-scanning" / "queue.sqlite3"
 
 
-def check_scan_output_directory() -> Path:
-    return Path.home() / "Documents" / "Tests"
+def check_scan_output_directory(day: date | None = None) -> Path:
+    controller = get_controller_documents_directory()
+    if not controller.exists():
+        return get_papercut_scan_directory() / "Redacted"
+    if not controller.is_dir():
+        raise NotADirectoryError(f"Check the Controller library in OneDrive: {controller}")
+    return get_cashnet_copies_directory(day or date.today())
 
 
 @dataclass(frozen=True)
@@ -51,7 +60,12 @@ def fingerprint(path: Path) -> tuple[int, int, int]:
 
 
 def _verify_filed_copy(path: Path, checksum: str) -> None:
-    if path.parent != check_scan_output_directory() or path.is_symlink():
+    # A receipt may predate a July rollover or a change in synced libraries.
+    fiscal_folder = path.parent
+    shared = (fiscal_folder.parent == get_cashnet_copies_directory(date.today()).parent
+              and re.fullmatch(r"FY[0-9]{2}", fiscal_folder.name) is not None)
+    fallback = get_papercut_scan_directory() / "Redacted"
+    if (not shared and fiscal_folder != fallback) or path.is_symlink():
         raise ValueError("The redacted copy is outside the filing destination.")
     try:
         version = fingerprint(path)
@@ -218,10 +232,12 @@ class ScanQueue:
                     remaining[path] = "Could not move this copy to the Recycle Bin."
             return remaining
 
-    def file(self, record, marks, issuer: str, number: str) -> FiledScan:
+    def file(self, record, marks, issuer: str, number: str, *, expected_output: Path | None = None) -> FiledScan:
         if decode_finding(record).status == "Multiple check pages":
             raise ValueError("Separate or verify this multi-check packet manually before filing.")
         target = review_output_path(record, issuer, number)
+        if expected_output is not None and expected_output != target:
+            raise ValueError("The destination changed. Review the new path and confirm again.")
         repeat_review = record["status"] == "Filed"
         if missing_redactions(marks):
             raise ValueError("Mark the MICR band and the issuer signature before filing.")
@@ -288,13 +304,61 @@ class ScanQueue:
         with self.connect() as db:
             if db.execute("SELECT 1 FROM filing_corrections WHERE digest=?", (filing.source_digest,)).fetchone():
                 raise ValueError("The filing was withdrawn and the original scan was kept.")
-        path = self.inbox / filing.source_name
+        return self._verified_original(filing.source_name, filing.source_digest)
+
+    def skipped_for_recycling(self, name: str, digest: str) -> Path:
+        """Only an explicitly selected skip still pending review can be discarded."""
+        with self.connect() as db:
+            row = db.execute("SELECT status FROM scans WHERE name=? AND digest=?", (name, digest)).fetchone()
+        if row is None or not is_pending_review(row):
+            raise ValueError("The skipped scan changed or is no longer pending review.")
+        return self._verified_original(name, digest)
+
+    def _verified_original(self, name: str, digest: str) -> Path:
+        path = self.inbox / name
         if path.parent != self.inbox or path.is_symlink() or not path.is_file():
             raise ValueError("The original scan is unavailable.")
         version = fingerprint(path)
-        if _file_digest(path) != filing.source_digest or fingerprint(path) != version or path.is_symlink():
-            raise ValueError("The original scan changed after approval.")
+        if _file_digest(path) != digest or fingerprint(path) != version or path.is_symlink():
+            raise ValueError("The original scan changed after review.")
         return path
+
+    def recycling_batch(
+        self, saved: dict[str, FiledScan], skipped: dict[str, str],
+    ) -> tuple[list[Path], list[str]]:
+        """Verify the selected scans and report any that must stay in PaperCut."""
+        checked = {}
+        kept = []
+        for name in (*saved, *skipped):
+            try:
+                original = self.inbox / name
+                versions = {original: fingerprint(original)}
+                if name in saved:
+                    filing = saved[name]
+                    try:
+                        versions[filing.output] = fingerprint(filing.output)
+                    except OSError as error:
+                        raise ValueError("The redacted copy is unavailable.") from error
+                    original = self.original_for_recycling(filing)
+                else:
+                    original = self.skipped_for_recycling(name, skipped[name])
+                checked[original] = versions
+            except ValueError as error:
+                kept.append(f"{name} — {error}")
+            except (OSError, sqlite3.Error, MinesPathError):
+                kept.append(f"{name} — The original scan could not be verified.")
+
+        # Hashing a large batch can take time. Check early files again before dispatch.
+        ready = []
+        for original, versions in checked.items():
+            try:
+                if all(not path.is_symlink() and fingerprint(path) == version for path, version in versions.items()):
+                    ready.append(original)
+                    continue
+            except OSError:
+                pass
+            kept.append(f"{original.name} — A file changed or became unavailable during verification.")
+        return ready, kept
 
 
 def output_name(issuer: str, number: str) -> str:
