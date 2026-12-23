@@ -63,8 +63,10 @@ Ordinary invoice text alone is ignored. No confidence level files a PDF.
   you want to process and choose **Review queue**. **Select shown** checks
   the visible files. Checked files stay selected through filtering and sorting.
   Double-click a file to review it on its own.
-- The review opens full screen at 150%. Hold **Ctrl** and scroll over the
-  page to zoom around the pointer. Scroll normally to move through the page.
+- The review opens maximized at 150% zoom. Both the queue and review windows
+  have standard minimize, maximize and restore controls. Restore a window
+  to resize it by dragging its edges. Hold **Ctrl** and scroll over the page
+  to zoom around the pointer. Scroll normally to move through the page.
   **Fit page** shows the whole sheet. **Back to queue** returns to the picker.
 - Verify the issuer and printed check number. A suggested MICR box covers the
   line as a unit. A printed signature label can locate a proposed signing area.

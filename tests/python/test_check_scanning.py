@@ -533,7 +533,62 @@ assert not ctypes.windll.kernel32.GetConsoleWindow()
         self.assertGreater(band.box.right, (x+pitch*12+75)/1000)
         self.assertGreater(band.box.top, .3)
 
-    def test_full_screen_preview_ctrl_wheel_and_normal_scroll(self):
+    def test_queue_opens_maximized_review_with_resizable_window_controls(self):
+        os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+        from PySide6.QtCore import QEventLoop, QTimer, Qt
+        from PySide6.QtWidgets import QApplication
+        from app.gui.pages.check_scans import CheckInbox, CheckReview
+
+        app = QApplication.instance() or QApplication([])
+        (self.inbox / "window.pdf").write_bytes(self.source)
+        self.index(ScanIntake(self.queue, lambda _: []))
+        with patch("app.gui.pages.check_scans.start_check_scan_process"):
+            inbox = CheckInbox(self.queue)
+        self.addCleanup(inbox.close)
+        controls = Qt.WindowType.WindowMinMaxButtonsHint | Qt.WindowType.WindowCloseButtonHint
+        self.assertEqual(inbox.windowFlags() & controls, controls)
+        observed = {}
+
+        def inspect_review():
+            view = app.activeModalWidget()
+            try:
+                app.processEvents(QEventLoop.ProcessEventsFlag.AllEvents, 100)
+                observed["review"] = isinstance(view, CheckReview)
+                observed["controls"] = view.windowFlags() & controls
+                observed["maximized"] = view.isMaximized() and not view.isFullScreen()
+                # Fractional display scaling can round a frame edge by one logical pixel.
+                screen = view.screen().availableGeometry()
+                observed["fills_screen"] = view.frameGeometry().contains(screen.adjusted(1, 1, -1, -1))
+                view.showNormal()
+                app.processEvents()
+                height = view.height()
+                view.resize(view.width(), height + 25)
+                observed["resized"] = view.height() == height + 25
+                view.showMinimized()
+                observed["minimized"] = view.isMinimized()
+                view.showNormal()
+                app.processEvents()
+                observed["restored"] = not view.isMinimized() and not view.isMaximized()
+                view.showMaximized()
+                observed["remaximized"] = view.isMaximized()
+                observed["zoom"] = view.zoom_label.text()
+            finally:
+                view.reject()
+
+        def open_review():
+            inbox.select_shown()
+            QTimer.singleShot(0, inspect_review)
+            inbox.open_button.click()
+            inbox.reject()
+
+        QTimer.singleShot(0, open_review)
+        inbox.exec()
+        self.assertEqual(observed, {
+            "review": True, "controls": controls, "maximized": True, "fills_screen": True,
+            "resized": True, "minimized": True, "restored": True, "remaximized": True, "zoom": "150%",
+        })
+
+    def test_preview_ctrl_wheel_and_normal_scroll(self):
         os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
         from PySide6.QtCore import QPoint, QPointF, Qt
         from PySide6.QtGui import QWheelEvent
@@ -548,7 +603,6 @@ assert not ctypes.windll.kernel32.GetConsoleWindow()
         self.addCleanup(view.close)
         view.show()
         app.processEvents()
-        self.assertTrue(view.isFullScreen())
         self.assertEqual(view.zoom_label.text(), "150%")
         self.assertEqual(view.canvas.scale, 1.5)
         view.scroll.setFixedSize(400, 280)

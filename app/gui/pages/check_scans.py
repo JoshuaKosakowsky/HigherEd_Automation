@@ -190,7 +190,7 @@ class PageCanvas(QWidget):
 class CheckReview(QDialog):
     def __init__(self, parent, queue, record, previous_output: Path | None = None, progress: str = "",
                  *, classify=None):
-        super().__init__(parent)
+        super().__init__(parent, Qt.WindowType.Window)
         self.queue, self.record = queue, record
         self.classify = classify
         self.filing: FiledScan | None = None
@@ -202,7 +202,7 @@ class CheckReview(QDialog):
         self.marks, self.history, self.visited = finding.marks, [], set()
         self.page = 0
         self.setWindowTitle("Review check and backup pages")
-        self.setWindowState(Qt.WindowState.WindowFullScreen)
+        self._maximize_on_open = True
         layout = QVBoxLayout(self)
         if progress:
             layout.addWidget(label(progress))
@@ -271,6 +271,13 @@ class CheckReview(QDialog):
             signal.connect(self.review_changed)
         self.confirm.toggled.connect(self.update_approval)
         self.show_page(0)
+
+    def showEvent(self, event) -> None:
+        super().showEvent(event)
+        if self._maximize_on_open:
+            # Let the modal window establish its restore size before maximizing.
+            self._maximize_on_open = False
+            QTimer.singleShot(0, self, self.showMaximized)
 
     def review_changed(self, *_):
         self.confirm.setChecked(False)
@@ -351,7 +358,7 @@ class CheckReview(QDialog):
 
 class CheckInbox(QDialog):
     def __init__(self, queue):
-        super().__init__()
+        super().__init__(None, Qt.WindowType.Window)
         self.queue = queue
         self.displayed = None
         self.saved: list[FiledScan] = []
