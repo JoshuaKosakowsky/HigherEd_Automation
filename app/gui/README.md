@@ -311,6 +311,20 @@ source-count check rejects incomplete API results before saving. See
 [loan selection rules](../../query/AR/loans/README.md). The term is validated and inserted as a quoted SQL
 literal; no raw free-form SQL is accepted from the interface.
 
+Connections checks the full SQL row count before saving. For reports such as
+**Current month transactions**, the app wraps the standalone SQL with a row
+number and count and reads up to 1,000 rows per request. A report with its
+own count can finish in one request or restart in ordered pages if Insights
+returns fewer rows than expected. The app verifies consecutive row numbers
+and consistent counts, then removes its internal columns. SQL sample limits
+still apply. A 3,535-row monthly report should export 3,535 data rows, plus
+the header. Re-run older exports that stopped at exactly 2,000 rows.
+
+Each page is a separate database read. Counts can detect a changing result
+size, but changes that leave the total unchanged can escape detection. Check
+financial totals against the same reporting period. Timeouts, incomplete
+results and reports larger than one Excel sheet stop the export.
+
 **Connections → SFRA — Student Financial Responsibility Agreement** exports one
 row per current CWID from the selected Banner terms. Enter one term or a
 comma-separated list and choose the inclusive AB hold cutoff in the calendar.
@@ -352,7 +366,7 @@ Insights; staff without that permission use the published saved question.
 `shared/insights/banner_activity.py` separates parameter validation and extraction
 from GUI/authentication so later reports and the 1305 workflow can reuse it.
 It checks source row counts, splits capped results into non-overlapping date
-windows, and fails without saving if a single day remains capped. The internal
+windows, and reads a capped single day in ordered pages. The internal
 count is removed from the workbook. Output retains the 12 SQL columns, signed
 amounts, and real Excel feed dates, with no Excel Tables or file overwrite.
 Direct database transport remains future work. The 1305 reconciliation is

@@ -112,13 +112,25 @@ class BannerActivityExtractionTests(unittest.TestCase):
                 self.assertEqual(list(result.columns), ["Amount"])
                 self.assertEqual(len(result), len(data))
 
-    def test_single_day_cap_fails_and_api_errors_propagate(self):
+    def test_single_day_cap_uses_pages_preserving_duplicates_and_api_errors_propagate(self):
         self.parameters = BannerActivityParameters.from_inputs("2026-01-01", "2026-01-01", "TPDT")
-        self.client.run_sql.return_value = pd.DataFrame({"Amount": [10], COUNT: [3]})
-        with self.assertRaisesRegex(InsightsAPIError, "Select fewer detail codes"):
-            self.extract()
+        self.client.run_sql.side_effect = [
+            pd.DataFrame({"Amount": [10], COUNT: [3]}),
+            pd.DataFrame({"Amount": [10], "__Report Row Number": [1], "Report Row Count": [3]}),
+            pd.DataFrame({"Amount": [10, -5], "__Report Row Number": [2, 3], "Report Row Count": [3, 3]}),
+        ]
+        self.assertEqual(self.extract().to_dict("list"), {"Amount": [10, 10, -5]})
         self.client.run_sql.side_effect = InsightsAPIError("HTTP 403")
         with self.assertRaisesRegex(InsightsAPIError, "403"):
+            self.extract()
+
+    def test_split_ranges_must_match_original_total(self):
+        self.client.run_sql.side_effect = [
+            pd.DataFrame({"Amount": [10], COUNT: [3]}),
+            pd.DataFrame({"Amount": [10], COUNT: [1]}),
+            pd.DataFrame({"Amount": [20], COUNT: [1]}),
+        ]
+        with self.assertRaisesRegex(InsightsAPIError, "counts changed"):
             self.extract()
 
     def test_missing_or_inconsistent_counts_fail_closed(self):

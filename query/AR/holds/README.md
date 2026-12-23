@@ -133,8 +133,8 @@ Open **Connections → Holds — Prior-term nonpayment review**, choose **TEST**
 or **PROD**, enter the six-digit Spring or Fall Banner term, and select **Run
 selected query and save Excel**. This is an administrator export. The app
 runs the repository SQL directly and checks the result count before saving a new
-workbook. It removes the count column from the workbook. A capped result fails
-before export. Publishing the Insights question is independent of app setup.
+workbook. It retries capped results in ordered pages and removes the count
+column before saving. Publishing the Insights question is independent of app setup.
 
 ## Term balances > 0 and no AU hold
 
@@ -278,8 +278,8 @@ and preserves existing files. No new workflow permissions are needed.
 
 The SQL includes `Report Row Count`, counting the full result before API caps.
 Compare this with exported rows when running in Insights. The app validates
-the count and removes that internal column from Excel. Incomplete results
-are rejected without saving; use an Insights export if the API caps the list.
+the count and removes that internal column from Excel. It retries capped
+results in ordered pages and rejects incomplete results without saving.
 An empty result means no qualifying students in the replicated data.
 
 ## Delinquent student accounts outreach

@@ -212,7 +212,9 @@ class StudentContactInformationTests(unittest.TestCase):
         )
         client = MagicMock()
         client.__enter__.return_value = client
-        client.run_sql_file.return_value = pd.DataFrame(self.results())
+        client.run_sql.return_value = pd.DataFrame(self.results()).assign(
+            **{"__Report Row Number": 1, "Report Row Count": 1},
+        )
         self.assertIsNone(self.query.result_count_column)
         with tempfile.TemporaryDirectory() as directory, patch(
             'app.gui.services.insights.load_department_profiles',
@@ -236,8 +238,7 @@ class StudentContactInformationTests(unittest.TestCase):
                 'Email Type', 'Phone Number', 'Phone Type',
             ])
             self.assertEqual(build.call_args.args[0].environment, 'PROD')
-        client.run_sql_file.assert_called_once_with(self.query.sql_path)
-        client.run_sql.assert_not_called()
+        self.assertIn(self.query.render_sql().strip().removesuffix(";"), client.run_sql.call_args.args[0])
 
 
 if __name__ == '__main__':

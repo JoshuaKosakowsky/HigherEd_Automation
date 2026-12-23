@@ -50,8 +50,8 @@ Administrators select **Connections → Term corrections — Payments in a term
 with no charges**, choose TEST or PROD explicitly, enter the payment term, and
 save to a new `.xlsx` file. The service rechecks administrator access before
 authentication. Both paths use the same SQL and selection rules. The app checks
-the reported count, removes the count column from Excel, and refuses to save
-an incomplete result; use Insights export if the API caps the selected term.
+the reported count, retries capped results in ordered pages and removes the
+count column from Excel. An incomplete result stops the export.
 Existing files are preserved. No new workflow permission grants are needed
 because Connections is already an administrator page.
 

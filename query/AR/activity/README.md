@@ -219,8 +219,8 @@ second copy of its joins, columns, or date/code rules.
 
 The app adds a private `COUNT(*) OVER ()` field to each API query and removes it
 before export. If the API returns fewer rows than the count, extraction retries
-non-overlapping smaller date windows. If a single day is still capped, the run
-fails without writing a partial workbook; select fewer codes for that day.
+non-overlapping smaller date windows. A capped single day is read in ordered
+pages. The combined row count must match the original window's total.
 Timeouts or permission failures also fail the run rather than produce a partial
 file. Splitting is not a database snapshot: avoid changing the source while
 extracting and validate authoritative totals. Legitimate duplicate transactions
@@ -265,6 +265,12 @@ Returns every transaction whose feed date is on or after the first day of the
 current month. `TBBDETC` supplies the description, category, charge/payment
 indicator, and priority. The displayed `Balance` is the transaction-level
 `TBRACCD_BALANCE`, not a calculated full-account balance.
+
+For this and the other monthly activity reports, the Connections picker
+reads ordered pages of up to 1,000 rows and checks the SQL total before
+writing Excel. With 3,535 matching transactions, expect four requests and
+3,535 data rows. The app removes the paging columns. The standalone SQL and
+the workbook retain the same report columns.
 
 ### `Last_month_activity.sql`
 

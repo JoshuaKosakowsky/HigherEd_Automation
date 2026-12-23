@@ -27,6 +27,8 @@ class InsightsQuery:
     allowed_term_suffixes: tuple[str, ...] = ()
     default_detail_codes: tuple[str, ...] = ()
     paged_report: bool = False
+    # Trusted output-column ordering for app-added pagination only.
+    page_order: str = ""
     include_environment: bool = False
     requires_sfra_parameters: bool = False
 
@@ -131,6 +133,7 @@ QUERIES: tuple[InsightsQuery, ...] = (
         "debt or a balance requiring review. Includes active holds and flags unapplied payments.",
         term_variable="registration_term", allowed_term_suffixes=("10", "80"),
         administrator_only=True, result_count_column="Report Row Count",
+        page_order='"Prior Balance Owed" DESC NULLS LAST, "CWID"',
     ),
     InsightsQuery(
         "late_fee_student_review", "Late fees", "Student detail and population verification",
@@ -151,6 +154,7 @@ QUERIES: tuple[InsightsQuery, ...] = (
         "Cross-term credits require review and leave the 1.5% late-fee projection blank; "
         "PP accounts remain included. Unknown financial data stays visible for review.",
         administrator_only=True, result_count_column="Report Row Count",
+        page_order='"Last Name", "First Name", "CWID", "Term" DESC',
     ),
     InsightsQuery(
         "collections_student_profile", "Holds", "Collections demographic and academic profile",
@@ -161,6 +165,7 @@ QUERIES: tuple[InsightsQuery, ...] = (
         "Separate Admissions (FGA) and FAFSA (FGF) first-generation indicators; "
         "missing information stays Unknown. Later term outcomes are labeled.",
         administrator_only=True, result_count_column="Report Row Count",
+        page_order='"CWID", "CO From Date", "CO To Date"',
     ),
     InsightsQuery(
         "wf_mines_balance_transactions", "Activity", "W&F - Mines Balance Recon transactions",
@@ -179,6 +184,7 @@ QUERIES: tuple[InsightsQuery, ...] = (
         "and Total Balance (account + WOFF + BDRC). "
         "Blank balances require review; feed date is not agency referral date.",
         administrator_only=True, result_count_column="Report Row Count",
+        page_order='"Last Name", "First Name", "CWID"',
     ),
     InsightsQuery(
         "rh_delinquency", "Holds", "RH delinquency review",
@@ -187,6 +193,7 @@ QUERIES: tuple[InsightsQuery, ...] = (
         "No date cutoff: account activity does not establish when RH was assigned. "
         "Account activity is included as context for manual Banner review.",
         administrator_only=True, result_count_column="Report Row Count",
+        page_order='"CWID"',
     ),
     InsightsQuery(
         "payments_without_charges", "Term corrections", "Payments in a term with no charges",
@@ -196,6 +203,7 @@ QUERIES: tuple[InsightsQuery, ...] = (
         "review candidates only, with no automatic destination term or correction.",
         term_variable="payment_term", administrator_only=True,
         result_count_column="Report Row Count",
+        page_order='"CWID", "Transaction Number"',
     ),
     InsightsQuery(
         "banner_activity", "Activity", "Banner Activity by Date & Detail Code",
@@ -208,26 +216,31 @@ QUERIES: tuple[InsightsQuery, ...] = (
         "current_month_activity", "Activity", "Current month transactions",
         "AR/activity/Current_month_activity.sql",
         "All transactions with feed dates from the first of this month onward; no upper date bound.",
+        page_order='"CWID", "Feed Date" DESC, "Transaction Number" DESC',
     ),
     InsightsQuery(
         "last_month_activity", "Activity", "Last month transactions",
         "AR/activity/Last_month_activity.sql",
         "All transactions with feed dates in the previous calendar month.",
+        page_order='"CWID", "Feed Date" DESC, "Transaction Number" DESC',
     ),
     InsightsQuery(
         "current_month_payment", "Activity", "Current month payment activity",
         "AR/activity/Current_month_payment_activity.sql",
         "Uses the existing payment detail-code list; CFEE is labeled as a card fee.",
+        page_order='"CWID", "Feed Date" DESC, "Transaction Number"',
     ),
     InsightsQuery(
         "last_month_payment", "Activity", "Last month payment activity",
         "AR/activity/Last_month_payment_activity.sql",
         "Uses the same payment detail-code list for the previous calendar month.",
+        page_order='"CWID", "Feed Date" DESC, "Transaction Number"',
     ),
     InsightsQuery(
         "historical_loan_activity", "Activity", "Loan activity draft (prior two months)",
         "AR/activity/Current_month_loan_activity.sql",
         "Draft report: two months before this month; its detail-code list and grouping need review.",
+        page_order='"CWID", "Detail Code"',
     ),
     InsightsQuery(
         "contact_lookup", "Contact", "Student contact information",
@@ -237,6 +250,7 @@ QUERIES: tuple[InsightsQuery, ...] = (
         "Requires both contacts and their types. "
         "Account updates indicate recency, not formal active status. "
         "This does not identify outstanding checks.",
+        page_order='"CWID"',
     ),
     InsightsQuery(
         "refund_check_contacts", "Contact", "Refund check contacts for AP matching",
@@ -246,6 +260,7 @@ QUERIES: tuple[InsightsQuery, ...] = (
         "Missing contacts and differing borrower records are flagged. "
         "Match to AP's outstanding-check list to identify the actual payee and uncashed checks.",
         administrator_only=True, result_count_column="Report Row Count",
+        page_order='"Student CWID", "Detail Code", "Borrower Suffix"',
     ),
     InsightsQuery(
         "loan_all_enrollment", "Institutional loans", "Recent graduate and leaver review",
@@ -256,6 +271,7 @@ QUERIES: tuple[InsightsQuery, ...] = (
         term_variable="target_term",
         result_count_column="__loan_row_count",
         allowed_term_suffixes=("10", "55", "80"),
+        page_order='"Last Name", "First Name", "Detail Code", "Banner PIDM"',
     ),
     InsightsQuery(
         "parent_plus", "Financial aid", "Parent PLUS sample",
@@ -266,6 +282,7 @@ QUERIES: tuple[InsightsQuery, ...] = (
         "sponsored_student_summary", "Sponsors", "Sponsored student summary",
         "AR/sponsors/sponsored_student_summary.sql",
         "Current and previous term sponsor/student account summary; reconcile before operational use.",
+        page_order='"Term" DESC, "Student CWID", "Sponsor ID", "Contract Priority", "Contract Number"',
     ),
     InsightsQuery(
         "current_term_account_balances", "Holds", "Current-term students with an account balance",
@@ -281,39 +298,46 @@ QUERIES: tuple[InsightsQuery, ...] = (
         "Balances and contacts for delinquency outreach review. Excludes any CO hold; "
         "includes PP accounts with an active Hold indicator. Review PP accounts "
         "in Transact before deciding whether to send outreach.",
+        page_order='"Amt" DESC, "CWID"',
     ),
     InsightsQuery(
         "refund_review", "Refunds", "Refund review SQL (large)",
         "AR/refunds/Refunds.sql",
         "Full candidate review with allocation calculations and sponsor details for third-party reviews. "
         "May exceed API timeout. Review only, no refunds issued.",
+        page_order='last_name, first_name, cwid',
     ),
     InsightsQuery(
         "refund_manual_transactions", "Refunds", "Manual transaction extract (large)",
         "AR/refunds/refund_transactions_manual.sql",
         "One half of the manual refund extraction pair; use with the context extract and matching settings.",
+        page_order='pidm, tran_number',
     ),
     InsightsQuery(
         "refund_manual_context", "Refunds", "Manual context extract (large)",
         "AR/refunds/refund_context_manual.sql",
         "One half of the manual refund extraction pair; use with the transaction extract and matching settings.",
+        page_order='pidm, plus_auth_aidy_code, plus_auth_activity_date',
     ),
     InsightsQuery(
         "term_sample", "Testing", "Banner term reference sample",
         "insights_testing/stvterm_sample.sql",
         "At most ten Banner term reference rows; useful for a low-risk export test.",
+        page_order='stvterm_code DESC',
     ),
     InsightsQuery(
         "ship_should_have_health", "SHIP", "Should have HLTH",
         "SHIP/Exception_report-Fall_ShouldHave_HLTH.sql",
         "Requires a Fall term ending in 80; legacy health-insurance exception SQL.",
         term_variable="v_fall_term_code", fall_term_only=True,
+        page_order='"CWID"',
     ),
     InsightsQuery(
         "ship_should_not_have_health", "SHIP", "Should not have HLTH",
         "SHIP/Exception_report-Fall_ShouldNotHave_HLTH.sql",
         "Requires a Fall term ending in 80; legacy health-insurance exception SQL.",
         term_variable="v_fall_term_code", fall_term_only=True,
+        page_order='"CWID"',
     ),
 )
 

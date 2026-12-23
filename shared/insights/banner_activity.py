@@ -11,6 +11,7 @@ from typing import Protocol
 import pandas as pd
 
 from shared.insights.client import InsightsAPIError
+from shared.insights.paged_report import extract_ordered_report
 
 
 _ROW_COUNT = "__activity_row_count"
@@ -132,11 +133,13 @@ def extract_banner_activity(
             totals = {int(value) for value in counts}
             if len(totals) != 1 or next(iter(totals)) < len(result):
                 raise InsightsAPIError("Insights returned inconsistent activity row counts. No workbook was saved.")
-            if next(iter(totals)) > len(result):
+            expected = totals.pop()
+            if expected > len(result):
                 if window.start_date == window.end_date:
-                    raise InsightsAPIError(
-                        f"Insights limited the results for {window.start_date.isoformat()}. "
-                        "Select fewer detail codes for that day. No workbook was saved."
+                    # A busy feed day cannot be split into smaller date windows.
+                    return extract_ordered_report(
+                        executor, sql, order_by="\"'Feed Date'\", \"'Feed Document'\", \"'ID'\"",
+                        expected_rows=expected,
                     )
                 midpoint = window.start_date + (window.end_date - window.start_date) // 2
                 earlier = fetch(BannerActivityParameters(
@@ -147,7 +150,11 @@ def extract_banner_activity(
                 ))
                 # Date partitions do not overlap. Preserve legitimate duplicate
                 # transactions; the slim export has no stable transaction key.
+                if len(earlier) + len(later) != expected:
+                    raise InsightsAPIError("Activity counts changed during extraction. No workbook was saved.")
                 return pd.concat([earlier, later], ignore_index=True)
+        if result.attrs.get("rows_truncated"):
+            raise InsightsAPIError("Insights marked the activity as truncated. No workbook was saved.")
         return result.drop(columns=[_ROW_COUNT]).reset_index(drop=True)
 
     return fetch(parameters)
