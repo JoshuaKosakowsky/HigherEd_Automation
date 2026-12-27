@@ -138,6 +138,92 @@ class CheckScanTests(unittest.TestCase):
         self.assertEqual(inspect_page(0, [line("Pay to the order of", .1, .5)]).status, "Needs Review")
         self.assertEqual(inspect_page(0, [line("Invoice number 123456780", .1, .6)]).status, "Unrelated")
 
+    def test_check_header_is_local_to_the_face_on_a_full_sheet(self):
+        for offset in (0, .32, .65):
+            with self.subTest(offset=offset):
+                lines = [
+                    Line("North Shore Dental", Box(.08, offset+.02, .35, offset+.04)),
+                    Line("123 Example Street", Box(.08, offset+.05, .32, offset+.065)),
+                    Line("Sample City, CO", Box(.08, offset+.07, .27, offset+.085)),
+                    Line("No.000482", Box(.76, offset+.02, .9, offset+.04)),
+                    Line("PAY TO THE", Box(.08, offset+.12, .23, offset+.14)),
+                    Line("Recipient Foundation", Box(.08, offset+.15, .40, offset+.17)),
+                    Line("123456780 44000123456 000482", Box(.07, offset+.28, .83, offset+.30)),
+                ]
+                stub = .02 if offset else .62
+                lines.extend([
+                    Line("Backup Vendor LLC", Box(.08, stub, .35, stub+.02)),
+                    Line("Check #98765", Box(.75, stub, .91, stub+.02)),
+                ])
+                finding = inspect_page(1, lines)
+                self.assertEqual((finding.status, finding.issuer, finding.number),
+                                 ("Check", "North Shore Dental", "000482"))
+                self.assertEqual([(m.page, m.kind) for m in finding.marks], [(1, "MICR")])
+
+    def test_micr_corroborates_printed_serial_without_exporting_bank_fields(self):
+        serial = Line("000482", Box(.8, .08, .91, .12))
+        other = Line("776655", Box(.67, .18, .82, .21))
+        band = Box(.05, .78, .95, .84)
+        for text in ("⑆123456780⑆ 44000123456⑉ 482", "⑉0000482⑉ ⑆123456780⑆ 44000123456⑉",
+                     "12345678044000123456 000482"):
+            with self.subTest(text=text):
+                micr = Line(text, band)
+                self.assertEqual(inspect_page(0, [other, micr, serial]).number, "000482")
+                self.assertEqual(inspect_page(0, [micr]).number, "")
+                self.assertEqual(inspect_page(0, [micr, Line("048", serial.box)]).number, "")
+                for value in ("123456780", "44000123456", "0000"):
+                    finding = inspect_page(0, [micr, Line("No. " + value, serial.box)])
+                    self.assertEqual(finding.number, "")
+        for text in ("123456780 44000123456", "12345678044000123456000482",
+                     "123456781 44000123456 000482", "123456780 44000123456 000482 99"):
+            with self.subTest(unstructured=text):
+                self.assertEqual(inspect_page(0, [serial, other, Line(text, band)]).number, "")
+        self.assertEqual(inspect_page(0, [Line("000482", band)], (band,)).number, "")
+
+    def test_printed_number_labels_split_across_ocr_boxes_and_ambiguous_values(self):
+        band = Box(.06, .75, .91, .8)
+        context = [Line("Pay to the order of", Box(.06, .4, .4, .43))]
+        label = Box(.66, .1, .79, .14)
+        for text in ("CHK #000482", "Check No: 000482", "Cheque No. 000482", "No.000482", "#000482"):
+            self.assertEqual(inspect_page(0, context + [Line(text, label)], (band,)).number, "000482")
+        for box in (Box(.8, .1, .95, .14), Box(.67, .15, .78, .19)):
+            parts = [Line("CHECK NUMBER", label), Line("000482", box)]
+            self.assertEqual(inspect_page(0, context + parts, (band,)).number, "000482")
+            for other_label in ("Invoice", "Account", "Date"):
+                parts[0] = Line(other_label, label)
+                self.assertEqual(inspect_page(0, context + parts, (band,)).number, "")
+        conflicting = [Line("Check 4781", label), Line("Check 4782", Box(.66, .24, .81, .28))]
+        self.assertEqual(inspect_page(0, context + conflicting, (band,)).number, "")
+        self.assertEqual(inspect_page(0, context + [Line("Invoice Check #1234", label)], (band,)).number, "")
+
+    def test_maker_labels_names_and_exclusions(self):
+        context = [
+            Line("Pay to the order of", Box(.05, .4, .34, .45)),
+            Line("Recipient LLC", Box(.06, .48, .35, .52)),
+            Line("Example Credit Union", Box(.13, .2, .38, .24)),
+            Line("Example Bank, Inc.", Box(.18, .08, .4, .12)),
+        ]
+        band = Box(.07, .8, .94, .86)
+        name = Box(.05, .08, .31, .12)
+        for text, expected in (
+            ("Example Co., L.L.C.", "Example Co., L.L.C."),
+            ("Silver Creek School District", "Silver Creek School District"),
+            ("Maker:North Shore Dental", "North Shore Dental"),
+            ("Issued by Example Partnership", "Example Partnership"),
+            ("Payment Advice", ""), ("LLC", ""), ("Example LLC 44000123456", ""),
+        ):
+            self.assertEqual(inspect_page(0, context + [Line(text, name)], (band,)).issuer, expected)
+        value = Line("Taylor Sample", Box(.05, .14, .28, .18))
+        for lines in ([Line("Drawer:", name), value],
+                      [value, Line("P.O.Box 41", Box(.05, .19, .28, .23))]):
+            self.assertEqual(inspect_page(0, context + lines, (band,)).issuer, "Taylor Sample")
+        split = [Line("North Shore", name), Line("L.L.C.", Box(.32, .08, .41, .12))]
+        self.assertEqual(inspect_page(0, context + split, (band,)).issuer, "North Shore L.L.C.")
+        ambiguous = [Line("Acme LLC", name), Line("Other LLC", value.box)]
+        self.assertEqual(inspect_page(0, context + ambiguous, (band,)).issuer, "")
+        self.assertEqual(inspect_page(0, [Line("Acme LLC", name), Line("No.000482", value.box)]).status,
+                         "Unrelated")
+
     def test_stability_mixed_names_unrelated_restart_and_catchup(self):
         longname = "custom vendor packet.PDF"
         (self.inbox / longname).write_bytes(self.source)
@@ -165,6 +251,47 @@ class CheckScanTests(unittest.TestCase):
             restart.poll()
         self.assertEqual([r["name"] for r in self.queue.records()], ["broken.pdf"])
         self.assertEqual(self.source[:5], b"%PDF-")
+
+    def test_legacy_checks_refresh_fields_once_without_changing_filing_or_marks(self):
+        for i, name in enumerate(("current.pdf", "filed.pdf", "unrelated.pdf")):
+            (self.inbox / name).write_bytes(packet(picture(True)) + f"\n%{i}\n".encode())
+        band = Line("123456780 44000123456 000482", Box(.05, .8, .92, .85))
+        self.index(ScanIntake(self.queue, lambda _: [band]))
+        old = decode_finding(self.queue.records()[0])
+        with self.queue.connect() as db:
+            db.execute("UPDATE scans SET finding=json_remove(finding, '$.field_version')")
+            db.execute("UPDATE scans SET status='Filed' WHERE name='filed.pdf'")
+            db.execute("UPDATE scans SET status='Unrelated' WHERE name='unrelated.pdf'")
+
+        calls = []
+        def recognize(image):
+            calls.append(None)
+            return [
+                band, Line("North Shore Services", Box(.05, .05, .34, .10)),
+                Line("CHK No. 000482", Box(.75, .05, .92, .10)),
+                Line("Authorized Signature", Box(.66, .6, .86, .63)),
+            ]
+
+        intake = ScanIntake(self.queue, recognize)
+        with patch("workflows.check_scanning.intake.monotonic", side_effect=[1, 4, 7, 10]):
+            intake.poll()
+            intake.poll()
+            restarted = ScanIntake(self.queue, recognize)
+            restarted.poll()
+            restarted.poll()
+        self.assertEqual(len(calls), 2)
+        records = {record["name"]: record for record in self.queue.records(True)}
+        self.assertEqual({name: row["status"] for name, row in records.items()}, {
+            "current.pdf": "Check", "filed.pdf": "Filed", "unrelated.pdf": "Unrelated",
+        })
+        self.assertEqual(decode_finding(records["unrelated.pdf"]), old)
+        for name in ("current.pdf", "filed.pdf"):
+            row = records[name]
+            finding = decode_finding(row)
+            self.assertEqual((finding.issuer, finding.number), ("North Shore Services", "000482"))
+            self.assertEqual(finding.marks, old.marks)
+            self.assertNotIn("123456780", row["finding"])
+            self.assertNotIn("44000123456", row["finding"])
 
     def test_local_ocr_named_fields_and_permanent_filing(self):
         name = "changed by cashier.pdf"

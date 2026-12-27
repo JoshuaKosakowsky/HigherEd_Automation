@@ -24,6 +24,13 @@ from .detection import NEEDS_REVIEW, Box, Finding, Mark
 from .documents import inspect_pdf, local_ocr, page_count, redact_pdf
 
 
+FIELD_VERSION = 2
+
+
+def _needs_field_refresh(status: str, version: int | None) -> bool:
+    return status in ("Check", NEEDS_REVIEW, "Filed") and (version or 1) < FIELD_VERSION
+
+
 def queue_path() -> Path:
     settings = get_user_settings_path()
     if settings is None:
@@ -158,9 +165,17 @@ class ScanQueue:
             rows = db.execute("SELECT * FROM scans WHERE status != 'Not a PDF' ORDER BY mtime, name").fetchall()
         return rows if include_other else [row for row in rows if is_pending_review(row)]
 
-    def known_versions(self) -> dict[str, tuple[int, int, int]]:
+    def known_versions(self) -> dict[str, tuple[int, int, int] | None]:
         with self.connect() as db:
-            return {r["name"]: tuple(r)[1:] for r in db.execute("SELECT name,size,mtime,ctime FROM scans")}
+            rows = db.execute("""
+                SELECT name, size, mtime, ctime, status, json_extract(finding, '$.field_version') AS field_version
+                FROM scans
+            """)
+            return {
+                row["name"]: None if _needs_field_refresh(row["status"], row["field_version"])
+                else (row["size"], row["mtime"], row["ctime"])
+                for row in rows
+            }
 
     def source(self, record) -> bytes:
         path = self.inbox / record["name"]
@@ -418,9 +433,12 @@ class ScanIntake:
                 continue
             digest = hashlib.sha256(data).hexdigest()
             with self.queue.connect() as db:
-                duplicate = db.execute("SELECT finding,status FROM scans WHERE digest=? LIMIT 1", (digest,)).fetchone()
-            if duplicate:
-                info, status = duplicate
+                duplicate = db.execute("""
+                    SELECT finding, status, json_extract(finding, '$.field_version') AS field_version
+                    FROM scans WHERE digest=? ORDER BY field_version DESC, (name=?) DESC LIMIT 1
+                """, (digest, name)).fetchone()
+            if duplicate and not _needs_field_refresh(duplicate["status"], duplicate["field_version"]):
+                info, status = duplicate["finding"], duplicate["status"]
             else:
                 if self.recognize is None:
                     self.recognize = local_ocr()
@@ -430,7 +448,16 @@ class ScanIntake:
                     finding = inspect_pdf(data, self.recognize)
                 except (OSError, ValueError, RuntimeError):
                     finding = Finding("Could not read")
-                info, status = json.dumps(asdict(finding)), finding.status
+                if duplicate:
+                    # Refresh suggestions once without replacing earlier marks,
+                    # multi-check safeguards or the cashier's filing decision.
+                    cached = json.loads(duplicate["finding"])
+                    status = duplicate["status"]
+                    if finding.status in ("Check", NEEDS_REVIEW):
+                        cached.update(issuer=finding.issuer, number=finding.number)
+                else:
+                    cached, status = asdict(finding), finding.status
+                info = json.dumps({**cached, "field_version": FIELD_VERSION})
             # A long OCR pass must not replace a newer scan or a cashier's decision.
             try:
                 if fingerprint(path) != version:

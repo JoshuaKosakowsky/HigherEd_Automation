@@ -36,6 +36,12 @@ text, MICR contents and signatures are not stored in the queue. A renamed copy
 of previously filed content is recognized by its fingerprint on the same
 workstation.
 
+This update refreshes older **Check**, **Needs Review** and **Filed**
+suggestions once for originals still in PaperCut. The watcher keeps existing
+redaction boxes, filing receipts and queue decisions. The first
+pass can take longer for a large inbox. Reopen a scan after intake catches up
+to see updated suggestions.
+
 ## Recognition and review
 
 Each PDF is treated as one check and its supporting pages. OCR inspects every
@@ -46,6 +52,27 @@ numeric field also provide strong evidence. Check-face labels can corroborate a
 long numeric band when OCR joins the fields. The band can occur anywhere on a
 page. A weak band, pay-to-order text alone or an unreadable image needs review.
 Ordinary invoice text alone is ignored. No confidence level files a PDF.
+
+### Filename suggestions
+
+The scanner looks for the maker and number on the detected check page.
+The pay-to line and MICR band help locate the header even when a stub
+occupies most of the sheet.
+
+- **Check number** accepts printed labels such as `CHK #`, `No.` and
+  `Check Number`, including a value beside or below a separate label.
+  A separate numeric field in the MICR band can corroborate a printed
+  candidate. For example, a printed `000482` matching a serial of `482`
+  keeps its leading zeros. The [MICR on-us fields](https://x9ware.com/wp-x9assist-help/Micr_Line.html)
+  vary by bank, so the band alone never supplies a filename.
+- **Company / issuer** favors an explicit maker or drawer label, then looks
+  for a unique organization or a name immediately above its mailing address.
+  For example, `North Shore Dental` above `123 Example Street` can qualify
+  without a company suffix. Competing names leave the field blank.
+
+Check both suggestions before approval. Either field can be edited.
+
+### Review controls
 
 - **Check** and **Needs Review** appear in the queue. **Could not read** indicates
   an incomplete or unreadable PDF. Replace or resync the source to retry it.
