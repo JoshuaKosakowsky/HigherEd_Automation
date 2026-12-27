@@ -9,7 +9,7 @@ from datetime import date
 from pathlib import Path
 
 from PySide6.QtCore import Qt, QTimer
-from PySide6.QtGui import QKeySequence, QPixmap
+from PySide6.QtGui import QKeySequence
 from PySide6.QtWidgets import (
     QApplication, QFrame, QHBoxLayout, QMainWindow, QMessageBox,
     QScrollArea, QStackedWidget, QVBoxLayout, QWidget,
@@ -34,7 +34,7 @@ from app.gui.services.access import (
 from app.gui.services.execution import WorkflowExecutor
 from app.gui.services.logging_service import configure_gui_logging
 from app.gui.services.system import open_path
-from app.gui.theme import apply_theme, button, label
+from app.gui.theme import apply_theme, brand_logo, button, label
 from app.gui.workflow_registry import get_workflows
 from shared.mines_paths import MinesPathError, get_shared_gui_access_path
 from shared.user_settings import DEFAULT_FIRST_NAME, read_automation_user_settings
@@ -89,19 +89,7 @@ class AutomationApplication(QMainWindow):
         navigation.setSpacing(12)
         brand_row = QHBoxLayout()
         brand_row.setSpacing(10)
-        logo = label("", "brandLogo", wrap=False)
-        logo.setFixedSize(48, 48)
-        logo.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        logo.setAccessibleName("Colorado School of Mines logo")
-        logo_pixmap = QPixmap(str(Path(__file__).resolve().parent / "assets" / "app-logo.png"))
-        # Retain enough source pixels for a crisp mark on high-DPI displays.
-        logo_pixmap = logo_pixmap.scaled(
-            80, 80, Qt.AspectRatioMode.KeepAspectRatio,
-            Qt.TransformationMode.SmoothTransformation,
-        )
-        logo_pixmap.setDevicePixelRatio(2)
-        logo.setPixmap(logo_pixmap)
-        brand_row.addWidget(logo)
+        brand_row.addWidget(brand_logo())
         brand_row.addWidget(label("MINES", "brand", wrap=False))
         brand_row.addStretch()
         navigation.addLayout(brand_row)

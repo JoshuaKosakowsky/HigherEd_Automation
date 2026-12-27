@@ -1,10 +1,11 @@
 """Mines digital palette and shared Qt presentation primitives."""
 
+from pathlib import Path
 import re
 import sys
 
 from PySide6.QtCore import Qt
-from PySide6.QtGui import QColor, QFont, QPalette
+from PySide6.QtGui import QColor, QFont, QPalette, QPixmap
 from PySide6.QtWidgets import QApplication, QLabel, QPushButton, QFrame, QVBoxLayout
 
 DARK_BLUE = "#21314D"
@@ -38,6 +39,19 @@ def label(text: str, role: str = "", *, wrap: bool = True) -> QLabel:
     if role:
         widget.setObjectName(role)
     return widget
+
+
+def brand_logo() -> QLabel:
+    logo = label("", "brandLogo", wrap=False)
+    logo.setFixedSize(48, 48)
+    logo.setAlignment(Qt.AlignmentFlag.AlignCenter)
+    logo.setAccessibleName("Colorado School of Mines logo")
+    pixmap = QPixmap(str(Path(__file__).resolve().parent / "assets" / "app-logo.png"))
+    # Retain enough source pixels for a crisp mark on high-DPI displays.
+    pixmap = pixmap.scaled(80, 80, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)
+    pixmap.setDevicePixelRatio(2)
+    logo.setPixmap(pixmap)
+    return logo
 
 
 def button(text: str, callback, role: str = "") -> QPushButton:
@@ -104,11 +118,11 @@ def apply_theme(application: QApplication, *, zoom_percent: int = 100) -> None:
         QFrame#workdayInputs, QFrame#wfInputs {{ background: {PALE_BLUE}; border-left: 4px solid {BLASTER_BLUE}; border-radius: 8px; }}
         QFrame#bannerInputs {{ background: {PAGE}; border-left: 4px solid {LIGHT_BLUE}; border-radius: 8px; }}
         QFrame#workflowOutputs {{ background: {WHITE}; border: 1px solid {PALE_BLUE}; border-radius: 8px; }}
-        QFrame#sidebar {{ background: {DARK_BLUE}; }}
-        QFrame#sidebar QLabel {{ color: {PALE_BLUE}; }}
-        QFrame#sidebar QLabel#brand {{ color: {WHITE}; font-size: 25px; font-weight: 800; }}
-        QFrame#sidebar QLabel#brandLogo {{ background: {WHITE}; border-radius: 6px; }}
-        QFrame#sidebar QLabel#sideTitle {{ color: {WHITE}; font-size: 16px; font-weight: 600; }}
+        QFrame#sidebar, QFrame#scanHeader {{ background: {DARK_BLUE}; }}
+        QFrame#sidebar QLabel, QFrame#scanHeader QLabel {{ color: {PALE_BLUE}; }}
+        QFrame#sidebar QLabel#brand, QFrame#scanHeader QLabel#brand {{ color: {WHITE}; font-size: 25px; font-weight: 800; }}
+        QFrame#sidebar QLabel#brandLogo, QFrame#scanHeader QLabel#brandLogo {{ background: {WHITE}; border-radius: 6px; }}
+        QFrame#sidebar QLabel#sideTitle, QFrame#scanHeader QLabel#sideTitle {{ color: {WHITE}; font-size: 16px; font-weight: 600; }}
         QFrame#sidebar QLabel#institution {{ font-size: 10px; }}
         QPushButton, QToolButton#calendarFilters {{ background: {WHITE}; border: 1px solid {LIGHT_BLUE};
             border-radius: 7px; padding: 8px 14px; min-height: 20px; font-weight: 600; }}
@@ -123,6 +137,12 @@ def apply_theme(application: QApplication, *, zoom_percent: int = 100) -> None:
         QPushButton#primary {{ background: {BLASTER_BLUE}; color: {WHITE}; border: 1px solid {BLASTER_BLUE}; }}
         QPushButton#primary:hover {{ background: {DARK_BLUE}; }}
         QPushButton#primary:disabled {{ background: {LIGHT_GRAY}; border-color: {LIGHT_GRAY}; }}
+        QPushButton#scanTool {{ font-size: 18px; padding: 6px 10px; min-width: 16px; }}
+        QPushButton#recycleScans:enabled {{ color: {RED_FLANNEL}; border-color: {RED_FLANNEL}; }}
+        QScrollArea#scanPreview {{ background: {PALE_BLUE}; border-radius: 7px; }}
+        QListWidget#skippedScans {{ background: {WHITE}; border: 1px solid {PALE_BLUE};
+            border-radius: 7px; selection-background-color: {PALE_BLUE}; selection-color: {DARK_BLUE}; }}
+        QListWidget#skippedScans::item {{ padding: 7px 8px; }}
         QPushButton#nav {{ background: transparent; color: {PALE_BLUE}; border: none;
             text-align: left; padding: 12px; }}
         QPushButton#nav:hover, QPushButton#nav:checked {{ background: {BLASTER_BLUE}; color: {WHITE}; }}
@@ -132,6 +152,8 @@ def apply_theme(application: QApplication, *, zoom_percent: int = 100) -> None:
             border-radius: 6px; padding: 9px; selection-background-color: {BLASTER_BLUE};
             selection-color: {WHITE}; }}
         QLineEdit:focus, QPlainTextEdit:focus, QComboBox:focus, QDateEdit:focus, QSpinBox:focus {{ border: 2px solid {BLASTER_BLUE}; }}
+        QPlainTextEdit#scanDestination {{ color: {MUTED}; background: {PAGE};
+            border: 1px solid {PALE_BLUE}; padding: 6px; }}
         /* Calendar navigation otherwise inherits dark text on Qt's blue header. */
         QCalendarWidget QWidget#qt_calendar_navigationbar {{ background: {PALE_BLUE}; }}
         QCalendarWidget QToolButton {{ background: {PALE_BLUE}; color: {DARK_BLUE};

@@ -59,11 +59,12 @@ Ordinary invoice text alone is ignored. No confidence level files a PDF.
 - **Show all scans** also reveals unrelated, previously dismissed, and filed
   items. Reopen a filed scan to correct its redactions. When the desired
   filename exists, approval adds a number such as `(2)` to the new copy.
-- Filter by filename or sort the list by filename or scan date. Check the files
+- The PaperCut inbox shows **Filename** and **Status** in separate columns.
+  Filter by filename or sort by filename or scan date. Check the files
   you want to process and choose **Review queue**. **Select All** checks
   every file in the filtered list. Selections persist through filtering and
   sorting. **Deselect All** clears every selection, including hidden files.
-  Double-click a file to review it on its own.
+  Double-click either column to review that scan on its own.
 - Each new batch starts with the review window maximized at 100% zoom.
   The next scan keeps your monitor, window position, size, maximized state
   and zoom, even if you skip the current scan or mark it **Not a check**.
@@ -72,8 +73,11 @@ Ordinary invoice text alone is ignored. No confidence level files a PDF.
   scroll over the page to zoom around the pointer. Scroll normally to move
   through the page.
   **Fit page** shows the whole sheet. **Back to queue** returns to the picker.
-- Verify the issuer and printed check number. A suggested MICR box covers the
-  line as a unit. A printed signature label can locate a proposed signing area.
+- **Check details** sits beside the page preview. Verify the issuer, printed
+  check number and proposed filename under **Save to**. Scroll that field to
+  see the full folder path. Hover over a shortened scan name to see it in full.
+- A suggested MICR box covers the line as a unit. A printed signature label
+  can locate a proposed signing area.
   Missing or inaccurate suggestions require manual correction. Use the page
   controls and zoom, select a box type and drag to draw, drag a box to move it,
   or drag a corner to resize. Click a box and press **Delete** or choose
