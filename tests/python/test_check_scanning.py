@@ -778,7 +778,7 @@ assert not ctypes.windll.kernel32.GetConsoleWindow()
 
     def test_selected_queue_advances_through_three_checks_including_a_filed_scan(self):
         os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-        from PySide6.QtCore import Qt
+        from PySide6.QtCore import QEventLoop, Qt
         from PySide6.QtWidgets import QApplication, QDialog, QDialogButtonBox, QLabel, QListWidget, QPlainTextEdit
         from app.gui.pages.check_scans import CheckInbox, CheckReview
 
@@ -800,15 +800,29 @@ assert not ctypes.windll.kernel32.GetConsoleWindow()
         serials = iter(("000482", "000483", "000484"))
         reviewed = []
         opening_zooms = []
+        opened_maximized = []
+        restored_frames = []
         summaries = []
 
         def approve(viewer):
+            viewer.show()
+            app.processEvents(QEventLoop.ProcessEventsFlag.AllEvents, 100)
             reviewed.append(viewer.record["name"])
             opening_zooms.append(viewer.zoom_label.text())
+            opened_maximized.append(viewer.isMaximized())
             if viewer.record["name"] == first.name:
                 viewer.canvas.zoom(1.25)
+                viewer.showNormal()
+                app.processEvents()
+                viewer.resize(viewer.width(), 610)
+                viewer.move(12, 45)
+                app.processEvents()
+            if not viewer.isMaximized():
+                restored_frames.append(viewer.frameGeometry())
             if viewer.record["name"] == skipped_scan.name:
                 viewer.canvas.zoom(1.2)
+                viewer.showMaximized()
+                app.processEvents()
                 viewer.skip()
                 return
             viewer.show_page(1)
@@ -878,6 +892,8 @@ assert not ctypes.windll.kernel32.GetConsoleWindow()
             view.open_button.click()
             self.assertEqual(reviewed, [first.name, second.name, skipped_scan.name, third.name])
             self.assertEqual(opening_zooms, ["100%", "125%", "125%", "150%"])
+            self.assertEqual(opened_maximized, [True, False, False, True])
+            self.assertEqual(restored_frames[1:], [restored_frames[0], restored_frames[0]])
             self.assertEqual(summaries, ["Queue complete"])
             self.assertFalse(view.isVisible())
             worker.kill.assert_called_once()

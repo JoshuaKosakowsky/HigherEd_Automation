@@ -64,12 +64,13 @@ Ordinary invoice text alone is ignored. No confidence level files a PDF.
   every file in the filtered list. Selections persist through filtering and
   sorting. **Deselect All** clears every selection, including hidden files.
   Double-click a file to review it on its own.
-- The review window opens maximized at 100% zoom for each new batch.
-  If you change the zoom, the next scan opens at the same percentage,
-  even if you skip the current scan. Both the queue and review windows have
-  standard minimize, maximize and restore controls. Restore a window to
-  resize it by dragging its edges. Hold **Ctrl** and scroll over the page
-  to zoom around the pointer. Scroll normally to move through the page.
+- Each new batch starts with the review window maximized at 100% zoom.
+  The next scan keeps your monitor, window position, size, maximized state
+  and zoom, even if you skip the current scan or mark it **Not a check**.
+  Both windows have standard minimize, maximize and restore controls.
+  Restore a window to resize it by dragging its edges. Hold **Ctrl** and
+  scroll over the page to zoom around the pointer. Scroll normally to move
+  through the page.
   **Fit page** shows the whole sheet. **Back to queue** returns to the picker.
 - Verify the issuer and printed check number. A suggested MICR box covers the
   line as a unit. A printed signature label can locate a proposed signing area.

@@ -8,7 +8,7 @@ import sqlite3
 import subprocess
 import sys
 
-from PySide6.QtCore import QEvent, QFile, QPointF, QRectF, QSignalBlocker, Qt, QTimer
+from PySide6.QtCore import QByteArray, QEvent, QFile, QPoint, QPointF, QRectF, QSignalBlocker, Qt, QTimer
 from PySide6.QtGui import QColor, QImage, QPainter, QPen
 from PySide6.QtWidgets import (
     QApplication, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFormLayout,
@@ -51,6 +51,13 @@ class SkippedScan:
     name: str
     reason: str = ""
     digest: str | None = None
+
+
+@dataclass(frozen=True)
+class ReviewWindowState:
+    zoom: float
+    geometry: QByteArray
+    position: QPoint
 
 
 class PageCanvas(QWidget):
@@ -199,7 +206,7 @@ class PageCanvas(QWidget):
 
 class CheckReview(QDialog):
     def __init__(self, parent, queue, record, previous_output: Path | None = None, progress: str = "",
-                 *, classify=None, initial_zoom: float = DEFAULT_ZOOM):
+                 *, classify=None, initial_view: ReviewWindowState | None = None):
         super().__init__(parent, Qt.WindowType.Window)
         self.queue, self.record = queue, record
         self.classify = classify
@@ -212,13 +219,13 @@ class CheckReview(QDialog):
         self.marks, self.history, self.visited = finding.marks, [], set()
         self.page = 0
         self.setWindowTitle("Review check and backup pages")
-        self._maximize_on_open = True
+        self._first_show = True
         layout = QVBoxLayout(self)
         if progress:
             layout.addWidget(label(progress))
         if previous_output is not None:
-            layout.addWidget(QLabel(f"Saved {previous_output.name}", textFormat=Qt.TextFormat.PlainText))
-        layout.addWidget(QLabel(record["name"], textFormat=Qt.TextFormat.PlainText))
+            layout.addWidget(QLabel(f"Saved {previous_output.name}", textFormat=Qt.TextFormat.PlainText, wordWrap=True))
+        layout.addWidget(QLabel(record["name"], textFormat=Qt.TextFormat.PlainText, wordWrap=True))
         missing = missing_redactions(self.marks)
         toolbar = QHBoxLayout()
         layout.addLayout(toolbar)
@@ -237,7 +244,7 @@ class CheckReview(QDialog):
         toolbar.addWidget(self.preview)
         self.scroll = QScrollArea()
         self.scroll.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.canvas = PageCanvas(self, initial_zoom)
+        self.canvas = PageCanvas(self, initial_view.zoom if initial_view else DEFAULT_ZOOM)
         self.scroll.setWidget(self.canvas)
         self.scroll.viewport().installEventFilter(self.canvas)
         self.canvas.installEventFilter(self.canvas)
@@ -281,13 +288,31 @@ class CheckReview(QDialog):
             signal.connect(self.review_changed)
         self.confirm.toggled.connect(self.update_approval)
         self.show_page(0)
+        self._initial_view = initial_view
+        if initial_view is not None and not self.restoreGeometry(initial_view.geometry):
+            self._initial_view = None
+
+    def view_state(self) -> ReviewWindowState:
+        return ReviewWindowState(self.canvas.scale, self.saveGeometry(), self.pos())
 
     def showEvent(self, event) -> None:
         super().showEvent(event)
-        if self._maximize_on_open:
+        if self._first_show:
+            self._first_show = False
+            QTimer.singleShot(0, self, self._place_window)
+
+    def _place_window(self) -> None:
+        if not self.isVisible():
+            return
+        if self._initial_view is None:
             # Let the modal window establish its restore size before maximizing.
-            self._maximize_on_open = False
-            QTimer.singleShot(0, self, self.showMaximized)
+            self.showMaximized()
+        elif not self.isMaximized():
+            # Frame margins can shift the restored window on differently scaled monitors.
+            position = self._initial_view.position
+            window = self.windowHandle()
+            if window.framePosition() != position and QApplication.screenAt(position) is not None:
+                window.setFramePosition(position)
 
     def review_changed(self, *_):
         self.confirm.setChecked(False)
@@ -585,7 +610,7 @@ class CheckInbox(QDialog):
 
         skipped = []
         unrelated = []
-        batch_zoom = DEFAULT_ZOOM
+        batch_view = None
         for index, key in enumerate(keys, 1):
             record = self.records_by_key.get(key)
             if record is None:
@@ -600,14 +625,14 @@ class CheckInbox(QDialog):
                 previous_output = self.saved[-1].output if self.saved else None
                 viewer = CheckReview(
                     self, self.queue, record, previous_output, f"Reviewing {index} of {len(keys)}",
-                    classify=self.mark_unrelated, initial_zoom=batch_zoom,
+                    classify=self.mark_unrelated, initial_view=batch_view,
                 )
             except (OSError, ValueError, RuntimeError):
                 skipped.append(SkippedScan(record["name"], "scan could not be opened", skip_digest))
                 self.checked.discard(key)
                 continue
             viewer.exec()
-            batch_zoom = viewer.canvas.scale
+            batch_view = viewer.view_state()
             if viewer.filing is not None:
                 self.saved.append(viewer.filing)
             elif viewer.marked_unrelated:
