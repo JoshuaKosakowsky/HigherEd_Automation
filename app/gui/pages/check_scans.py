@@ -59,7 +59,7 @@ class PageCanvas(QWidget):
         self.selected = None
         self.drag = None
         self.original_marks = []
-        self.scale = 1.5
+        self.scale = 1.0
         self.setFocusPolicy(Qt.FocusPolicy.ClickFocus)
         self.setMouseTracking(True)
 
@@ -646,19 +646,22 @@ class CheckInbox(QDialog):
         saved = {filing.source_name: filing for filing in self.saved}
         choices = QListWidget()
         choices.setAccessibleName("Skipped scans to delete")
-        selectable = any(scan.digest and scan.name not in saved for scan in skipped)
+        selectable = []
         if skipped:
-            layout.addWidget(label("Skipped scans"))
-            if selectable:
-                layout.addWidget(label("Check only bad scans to delete. Skipped scans have no new redacted copy."))
+            skipped_header = QHBoxLayout()
+            skipped_header.addWidget(label("Skipped scans"))
+            skipped_header.addStretch()
+            layout.addLayout(skipped_header)
             for scan in skipped:
                 item = QListWidgetItem(f"{scan.name} ({scan.reason})" if scan.reason else scan.name)
                 if scan.digest and scan.name not in saved:
-                    item.setData(Qt.ItemDataRole.UserRole, scan)
                     item.setCheckState(Qt.CheckState.Unchecked)
+                    selectable.append((item, scan))
                 else:
                     item.setFlags(item.flags() & ~Qt.ItemFlag.ItemIsUserCheckable)
                 choices.addItem(item)
+            if selectable:
+                layout.addWidget(label("Check only bad scans to delete. Skipped scans have no new redacted copy."))
             layout.addWidget(choices)
         include_saved = QCheckBox("Delete originals for saved checks")
         include_saved.setChecked(bool(saved))
@@ -679,15 +682,26 @@ class CheckInbox(QDialog):
 
             def update_count():
                 selected_skips.clear()
-                for index in range(choices.count()):
-                    item = choices.item(index)
+                for item, scan in selectable:
                     if item.checkState() == Qt.CheckState.Checked:
-                        scan = item.data(Qt.ItemDataRole.UserRole)
                         selected_skips[scan.name] = scan.digest
+                if selectable:
+                    select_all.setEnabled(len(selected_skips) < len(selectable))
+                    deselect_all.setEnabled(bool(selected_skips))
                 total = len(selected_skips) + (len(saved) if include_saved.isChecked() else 0)
                 noun = "original" if total == 1 else "originals"
                 delete.setText(f"Confirm deletion of {total} {noun}")
                 delete.setEnabled(total > 0)
+
+            if selectable:
+                def set_skipped(state):
+                    with QSignalBlocker(choices):
+                        for item, _ in selectable:
+                            item.setCheckState(state)
+                    update_count()
+
+                select_all = control("Select All", lambda: set_skipped(Qt.CheckState.Checked), skipped_header)
+                deselect_all = control("Deselect All", lambda: set_skipped(Qt.CheckState.Unchecked), skipped_header)
 
             choices.itemChanged.connect(update_count)
             include_saved.toggled.connect(update_count)

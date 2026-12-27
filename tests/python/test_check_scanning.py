@@ -587,7 +587,7 @@ assert not ctypes.windll.kernel32.GetConsoleWindow()
         inbox.exec()
         self.assertEqual(observed, {
             "review": True, "controls": controls, "maximized": True, "fills_screen": True,
-            "resized": True, "minimized": True, "restored": True, "remaximized": True, "zoom": "150%",
+            "resized": True, "minimized": True, "restored": True, "remaximized": True, "zoom": "100%",
         })
 
     def test_preview_ctrl_wheel_and_normal_scroll(self):
@@ -605,8 +605,8 @@ assert not ctypes.windll.kernel32.GetConsoleWindow()
         self.addCleanup(view.close)
         view.show()
         app.processEvents()
-        self.assertEqual(view.zoom_label.text(), "150%")
-        self.assertEqual(view.canvas.scale, 1.5)
+        self.assertEqual(view.zoom_label.text(), "100%")
+        self.assertEqual(view.canvas.scale, 1.0)
         view.scroll.setFixedSize(400, 280)
         app.processEvents()
         viewport = view.scroll.viewport()
@@ -622,14 +622,14 @@ assert not ctypes.windll.kernel32.GetConsoleWindow()
 
         wheel(viewport, -120, Qt.KeyboardModifier.NoModifier)
         self.assertGreater(view.scroll.verticalScrollBar().value(), 0)
-        self.assertEqual(view.canvas.scale, 1.5)
+        self.assertEqual(view.canvas.scale, 1.0)
         before = view.canvas.mapFrom(viewport, anchor) / view.canvas.scale
         wheel(view.canvas, 120, Qt.KeyboardModifier.ControlModifier)
-        self.assertGreater(view.canvas.scale, 1.5)
+        self.assertGreater(view.canvas.scale, 1.0)
         after = view.canvas.mapFrom(viewport, anchor) / view.canvas.scale
         self.assertLessEqual((before - after).manhattanLength(), 2)
         wheel(viewport, -120, Qt.KeyboardModifier.ControlModifier)
-        self.assertAlmostEqual(view.canvas.scale, 1.5)
+        self.assertAlmostEqual(view.canvas.scale, 1.0)
         view.canvas.fit()
         self.assertLessEqual(view.canvas.height(), viewport.height())
         self.assertLessEqual(view.canvas.width(), viewport.width())
@@ -883,7 +883,9 @@ assert not ctypes.windll.kernel32.GetConsoleWindow()
     def test_delete_originals_from_summary_recycles_only_verified_scans(self):
         os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
         from PySide6.QtCore import Qt
-        from PySide6.QtWidgets import QApplication, QCheckBox, QDialog, QDialogButtonBox, QListWidget, QMessageBox
+        from PySide6.QtWidgets import (
+            QApplication, QCheckBox, QDialog, QDialogButtonBox, QListWidget, QMessageBox, QPushButton,
+        )
         from app.gui.pages.check_scans import CheckInbox, SkippedScan
 
         app = QApplication.instance() or QApplication([])
@@ -913,9 +915,22 @@ assert not ctypes.windll.kernel32.GetConsoleWindow()
         def read_summary(dialog):
             buttons = dialog.findChild(QDialogButtonBox)
             delete = next(button for button in buttons.buttons() if button.text() == "Confirm deletion of 2 originals")
-            dialog.findChild(QListWidget).item(0).setCheckState(Qt.CheckState.Checked)
+            controls = {button.text(): button for button in dialog.findChildren(QPushButton)}
+            choices = dialog.findChild(QListWidget)
             include_saved = dialog.findChild(QCheckBox)
+            controls["Select All"].click()
+            self.assertTrue(include_saved.isChecked())
+            self.assertEqual(choices.item(0).checkState(), Qt.CheckState.Checked)
+            self.assertFalse(choices.item(1).flags() & Qt.ItemFlag.ItemIsUserCheckable)
+            self.assertEqual(choices.item(1).checkState(), Qt.CheckState.Unchecked)
+            self.assertEqual(delete.text(), "Confirm deletion of 3 originals")
+            controls["Deselect All"].click()
+            self.assertTrue(include_saved.isChecked())
+            self.assertEqual(delete.text(), "Confirm deletion of 2 originals")
             include_saved.click()
+            self.assertFalse(delete.isEnabled())
+            controls["Select All"].click()
+            self.assertFalse(include_saved.isChecked())
             self.assertEqual(delete.text(), "Confirm deletion of 1 original")
             include_saved.click()
             self.assertEqual(delete.text(), "Confirm deletion of 3 originals")
@@ -933,7 +948,10 @@ assert not ctypes.windll.kernel32.GetConsoleWindow()
             view = CheckInbox(self.queue)
             self.addCleanup(view.close)
             view.saved.extend(filings)
-            view.show_completion([SkippedScan(bad.name, digest=records[bad.name]["digest"])], [])
+            view.show_completion([
+                SkippedScan(bad.name, digest=records[bad.name]["digest"]),
+                SkippedScan(unselected.name, "scan changed or is unavailable"),
+            ], [])
             move.assert_called_once_with([first, bad])
             prompt.assert_not_called()
             app.processEvents()
@@ -951,7 +969,7 @@ assert not ctypes.windll.kernel32.GetConsoleWindow()
     def test_skipped_only_batch_allows_one_bad_scan_to_be_deleted(self):
         os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
         from PySide6.QtCore import Qt
-        from PySide6.QtWidgets import QApplication, QDialog, QDialogButtonBox, QListWidget
+        from PySide6.QtWidgets import QApplication, QDialog, QDialogButtonBox, QListWidget, QPushButton
         from app.gui.pages.check_scans import CheckInbox, CheckReview
 
         app = QApplication.instance() or QApplication([])
@@ -967,8 +985,21 @@ assert not ctypes.windll.kernel32.GetConsoleWindow()
             self.assertFalse(delete.isEnabled())
             choices = dialog.findChild(QListWidget)
             self.assertEqual(choices.count(), 2)
+            controls = {button.text(): button for button in dialog.findChildren(QPushButton)}
+            select, deselect = controls["Select All"], controls["Deselect All"]
+            self.assertFalse(deselect.isEnabled())
+            select.click()
+            self.assertFalse(select.isEnabled())
+            self.assertTrue(all(choices.item(i).checkState() == Qt.CheckState.Checked for i in range(2)))
+            self.assertEqual(delete.text(), "Confirm deletion of 2 originals")
+            deselect.click()
+            self.assertFalse(delete.isEnabled())
+            self.assertFalse(deselect.isEnabled())
+            self.assertTrue(all(choices.item(i).checkState() == Qt.CheckState.Unchecked for i in range(2)))
             item, = choices.findItems(bad.name, Qt.MatchFlag.MatchExactly)
             item.setCheckState(Qt.CheckState.Checked)
+            self.assertTrue(select.isEnabled())
+            self.assertTrue(deselect.isEnabled())
             self.assertEqual(delete.text(), "Confirm deletion of 1 original")
             delete.click()
 

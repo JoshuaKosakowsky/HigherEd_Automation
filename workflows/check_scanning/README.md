@@ -64,7 +64,7 @@ Ordinary invoice text alone is ignored. No confidence level files a PDF.
   every file in the filtered list. Selections persist through filtering and
   sorting. **Deselect All** clears every selection, including hidden files.
   Double-click a file to review it on its own.
-- The review opens maximized at 150% zoom. Both the queue and review windows
+- The review opens maximized at 100% zoom. Both the queue and review windows
   have standard minimize, maximize and restore controls. Restore a window
   to resize it by dragging its edges. Hold **Ctrl** and scroll over the page
   to zoom around the pointer. Scroll normally to move through the page.
@@ -87,11 +87,12 @@ Ordinary invoice text alone is ignored. No confidence level files a PDF.
   any previously filed scans explicitly selected for retesting. **Queue complete**
   shows the count and filenames of the saved copies, their destination, and
   any skipped or unrelated scans. **Keep all originals and close** is the default.
-- To discard a bad scan, check it under **Skipped scans**. Only pending
-  scans are selectable. Clear **Delete originals for saved checks** to
-  discard only the checked skips. For example, two approved
-  checks and one skipped scan start with two originals selected. Selecting
-  the skipped scan increases the count to three.
+- Under **Skipped scans**, check individual bad scans or use **Select All**
+  and **Deselect All**. Only pending scans are selectable, and they start
+  unchecked. The buttons leave **Delete originals for saved checks** unchanged.
+  Clear that checkbox to discard only the selected skips. For example, two
+  approved checks and one skipped scan start with two originals selected.
+  Selecting the skipped scan increases the count to three.
 - **Confirm deletion** shows the count and sends the selected originals to
   the Recycle Bin in one Windows operation. The app checks each original
   against the reviewed file and each saved PDF against its filing receipt.
