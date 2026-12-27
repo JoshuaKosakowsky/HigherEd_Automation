@@ -799,11 +799,16 @@ assert not ctypes.windll.kernel32.GetConsoleWindow()
 
         serials = iter(("000482", "000483", "000484"))
         reviewed = []
+        opening_zooms = []
         summaries = []
 
         def approve(viewer):
             reviewed.append(viewer.record["name"])
+            opening_zooms.append(viewer.zoom_label.text())
+            if viewer.record["name"] == first.name:
+                viewer.canvas.zoom(1.25)
             if viewer.record["name"] == skipped_scan.name:
+                viewer.canvas.zoom(1.2)
                 viewer.skip()
                 return
             viewer.show_page(1)
@@ -872,6 +877,7 @@ assert not ctypes.windll.kernel32.GetConsoleWindow()
             self.assertEqual(view.open_button.text(), "Review queue (4)")
             view.open_button.click()
             self.assertEqual(reviewed, [first.name, second.name, skipped_scan.name, third.name])
+            self.assertEqual(opening_zooms, ["100%", "125%", "125%", "150%"])
             self.assertEqual(summaries, ["Queue complete"])
             self.assertFalse(view.isVisible())
             worker.kill.assert_called_once()

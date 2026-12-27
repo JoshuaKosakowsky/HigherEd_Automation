@@ -26,6 +26,8 @@ from workflows.check_scanning.intake import (
     queue_path, review_output_path,
 )
 
+DEFAULT_ZOOM = 1.0
+
 
 def control(text, action, layout):
     widget = QPushButton(text)
@@ -52,14 +54,14 @@ class SkippedScan:
 
 
 class PageCanvas(QWidget):
-    def __init__(self, review):
+    def __init__(self, review, initial_zoom: float):
         super().__init__()
         self.review = review
         self.image = QImage()
         self.selected = None
         self.drag = None
         self.original_marks = []
-        self.scale = 1.0
+        self.scale = initial_zoom
         self.setFocusPolicy(Qt.FocusPolicy.ClickFocus)
         self.setMouseTracking(True)
 
@@ -197,7 +199,7 @@ class PageCanvas(QWidget):
 
 class CheckReview(QDialog):
     def __init__(self, parent, queue, record, previous_output: Path | None = None, progress: str = "",
-                 *, classify=None):
+                 *, classify=None, initial_zoom: float = DEFAULT_ZOOM):
         super().__init__(parent, Qt.WindowType.Window)
         self.queue, self.record = queue, record
         self.classify = classify
@@ -235,7 +237,7 @@ class CheckReview(QDialog):
         toolbar.addWidget(self.preview)
         self.scroll = QScrollArea()
         self.scroll.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.canvas = PageCanvas(self)
+        self.canvas = PageCanvas(self, initial_zoom)
         self.scroll.setWidget(self.canvas)
         self.scroll.viewport().installEventFilter(self.canvas)
         self.canvas.installEventFilter(self.canvas)
@@ -583,6 +585,7 @@ class CheckInbox(QDialog):
 
         skipped = []
         unrelated = []
+        batch_zoom = DEFAULT_ZOOM
         for index, key in enumerate(keys, 1):
             record = self.records_by_key.get(key)
             if record is None:
@@ -597,13 +600,14 @@ class CheckInbox(QDialog):
                 previous_output = self.saved[-1].output if self.saved else None
                 viewer = CheckReview(
                     self, self.queue, record, previous_output, f"Reviewing {index} of {len(keys)}",
-                    classify=self.mark_unrelated,
+                    classify=self.mark_unrelated, initial_zoom=batch_zoom,
                 )
             except (OSError, ValueError, RuntimeError):
                 skipped.append(SkippedScan(record["name"], "scan could not be opened", skip_digest))
                 self.checked.discard(key)
                 continue
             viewer.exec()
+            batch_zoom = viewer.canvas.scale
             if viewer.filing is not None:
                 self.saved.append(viewer.filing)
             elif viewer.marked_unrelated:
