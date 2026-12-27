@@ -17,6 +17,27 @@ separate from confirmed behavior, and link current workflow documentation rather
 than copying a whole workflow into every task. Use synthetic examples; do not
 post student records, credentials, or other sensitive information.
 
+## Query issues
+
+For [Queries](https://github.com/JoshuaKosakowsky/HigherEd_Automation/issues/53)
+and other issues labeled `query`, include a **Data Sources** section in the
+issue body. Use the implementation form's field or add this table when
+using another form.
+
+| Table or view | How the query uses it |
+| --- | --- |
+| `SATURN.SPRIDEN` | Matches accounts to current student IDs and names. |
+| `TAISMGR.TBRACCD` | Supplies posted amounts for the selected term. |
+
+Use the names and schema qualifiers from the SQL. Describe each source once,
+including sources in shared fragments or selected by the application. Identify
+optional sources and metadata-only checks separately. Omit aliases and
+intermediate query results. If no table is read, say so. Mark proposed or
+unknown sources during discovery. Before closing, verify the list against
+the linked SQL and update it whenever the query's sources change.
+
+## Tracking work
+
 After creating a child, use GitHub's sub-issue controls to attach it to its
 parent. A parent URL typed into a form is a reference, not a relationship.
 Check project membership and status, and apply the existing area label where
