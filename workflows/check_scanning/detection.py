@@ -63,6 +63,16 @@ NON_MAKER = re.compile(
 )
 
 
+def maker_key(name: str) -> str:
+    """Match a repeat reading conservatively, keeping legal suffixes and spelling."""
+    name = " ".join(name.split())
+    key = " ".join(name.casefold().replace(".", "").replace(",", " ").split())
+    if (NON_MAKER.search(name) or ADDRESS.match(name) or ORGANIZATION.fullmatch(key)
+            or sum(c.isdigit() for c in key) >= 4 or sum(c.isalpha() for c in key) < 3):
+        return ""
+    return key
+
+
 def _routing(group: str) -> bool:
     if len(group) != 9 or len(set(group)) == 1:
         return False

@@ -11,9 +11,9 @@ import sys
 from PySide6.QtCore import QByteArray, QEvent, QFile, QPoint, QPointF, QRectF, QSignalBlocker, Qt, QTimer
 from PySide6.QtGui import QColor, QImage, QPainter, QPen
 from PySide6.QtWidgets import (
-    QAbstractItemView, QApplication, QCheckBox, QComboBox, QDialog, QDialogButtonBox,
+    QAbstractItemView, QApplication, QCheckBox, QComboBox, QCompleter, QDialog, QDialogButtonBox,
     QFormLayout, QFrame, QHBoxLayout, QHeaderView, QLabel, QLineEdit, QListWidget,
-    QListWidgetItem, QMessageBox, QPlainTextEdit, QScrollArea, QSizePolicy, QTableWidget,
+    QListWidgetItem, QMessageBox, QPlainTextEdit, QScrollArea, QSizePolicy, QStyle, QTableWidget,
     QTableWidgetItem, QVBoxLayout, QWidget,
 )
 
@@ -331,7 +331,16 @@ class CheckReview(QDialog):
         form.setSpacing(6)
         details.setWidget(panel)
         form.addWidget(label("Check details", "section"))
-        self.issuer = QLineEdit(finding.issuer)
+        # Look up corrections as each review opens, including scans already in this batch.
+        try:
+            self.suggested_issuer, names = queue.maker_suggestions(finding.issuer)
+        except sqlite3.Error:
+            self.suggested_issuer, names = finding.issuer, []
+        self.issuer = QLineEdit(self.suggested_issuer)
+        if names:
+            completer = QCompleter(names, self.issuer)
+            completer.setCaseSensitivity(Qt.CaseSensitivity.CaseInsensitive)
+            self.issuer.setCompleter(completer)
         self.number = QLineEdit(finding.number)
         for title, field in (("Company / issuer", self.issuer), ("Check number", self.number)):
             caption = label(title, "field")
@@ -339,6 +348,8 @@ class CheckReview(QDialog):
             field.setAccessibleName(title)
             form.addWidget(caption)
             form.addWidget(field)
+            if field is self.issuer and self.suggested_issuer != finding.issuer:
+                self._show_remembered_maker(caption, finding.issuer)
         form.addWidget(label("Save to", "field"))
         self.destination = QPlainTextEdit()
         self.destination.setAccessibleName("Save to")
@@ -382,6 +393,24 @@ class CheckReview(QDialog):
         self._initial_view = initial_view
         if initial_view is not None and not self.restoreGeometry(initial_view.geometry):
             self._initial_view = None
+
+    def _show_remembered_maker(self, caption: QLabel, scanned: str) -> None:
+        original = caption.text()
+        restore = self.issuer.addAction(
+            self.style().standardIcon(QStyle.StandardPixmap.SP_ArrowBack), QLineEdit.ActionPosition.TrailingPosition,
+        )
+        restore.setText("Use scanned name")
+        restore.setToolTip(f"Use scanned name: {scanned}")
+        restore.triggered.connect(lambda: self.issuer.setText(scanned))
+
+        def update_caption(text: str) -> None:
+            remembered = text == self.suggested_issuer
+            caption.setText(f"{original} · Remembered" if remembered else original)
+            self.issuer.setAccessibleDescription(f"Remembered correction for {scanned}" if remembered else "")
+            restore.setVisible(text != scanned)
+
+        self.issuer.textChanged.connect(update_caption)
+        update_caption(self.issuer.text())
 
     def view_state(self) -> ReviewWindowState:
         return ReviewWindowState(self.canvas.scale, self.saveGeometry(), self.pos())
@@ -468,7 +497,7 @@ class CheckReview(QDialog):
         try:
             self.filing = self.queue.file(
                 self.record, self.marks, self.issuer.text(), self.number.text(),
-                expected_output=self.proposed_output,
+                expected_output=self.proposed_output, suggested_issuer=self.suggested_issuer,
             )
         except (ValueError, OSError, RuntimeError, sqlite3.Error) as exc:
             self.review_changed()

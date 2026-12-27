@@ -72,6 +72,29 @@ occupies most of the sheet.
 
 Check both suggestions before approval. Either field can be edited.
 
+### Remembered makers
+
+When a cashier edits **Company / issuer** and successfully files the PDF,
+the local queue remembers the correction for that Windows user on that PC.
+Each review looks up the name when it opens, including checks already in the
+batch. This starts with corrections approved after the update.
+
+For example, correcting `N0rth Shore, L.L.C.` to `North Shore LLC` also
+matches a later reading of `N0RTH SHORE LLC`. Matching ignores capitalization,
+extra spaces, periods and commas. It keeps spelling and legal suffixes distinct.
+The **Remembered** label identifies a suggestion. The arrow in the field
+restores the name read from this scan. Editing still resets approval.
+
+If two different names were approved for the same reading, the field keeps
+the scanned name. A blank reading stays blank. Typing the start of a name
+offers previously corrected makers for manual selection.
+
+The correction table stores the normalized name, approved name and source
+fingerprint. It uses no check numbers or MICR data for matching. Removing
+the PaperCut original after filing keeps the correction. Withdrawing a
+mistaken filing with **Not a check** removes that scan's correction. Skips,
+failed saves and accepting an unchanged suggestion do not teach new names.
+
 ### Review controls
 
 - **Check** and **Needs Review** appear in the queue. **Could not read** indicates

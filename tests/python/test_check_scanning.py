@@ -252,6 +252,114 @@ class CheckScanTests(unittest.TestCase):
         self.assertEqual([r["name"] for r in self.queue.records()], ["broken.pdf"])
         self.assertEqual(self.source[:5], b"%PDF-")
 
+    def _maker_records(self, *makers):
+        source = packet(picture(True))
+        for i in range(len(makers)):
+            (self.inbox / f"check-{i}.pdf").write_bytes(source + f"\n% copy {i}\n".encode())
+        readings = enumerate(makers, 1)
+
+        def recognize(_):
+            index, maker = next(readings)
+            lines = [
+                Line(f"Check #{index:06}", Box(.71, .07, .9, .12)),
+                Line("Pay to the order of", Box(.05, .35, .3, .4)),
+                Line("Authorized Signature", Box(.63, .68, .91, .74)),
+                Line("⑆123456780⑆ 44000123456", Box(.05, .82, .93, .88)),
+            ]
+            if maker:
+                lines.append(Line(f"Maker: {maker}", Box(.05, .07, .39, .12)))
+            return lines
+
+        self.index(ScanIntake(self.queue, recognize))
+        return sorted(self.queue.records(), key=lambda row: decode_finding(row).number)
+
+    def test_approved_maker_is_available_to_already_indexed_reviews_and_can_be_restored(self):
+        os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+        from PySide6.QtWidgets import QApplication
+        from app.gui.pages.check_scans import CheckReview
+
+        app = QApplication.instance() or QApplication([])
+        first, second = self._maker_records("N0rth Shore, L.L.C.", "N0RTH SHORE LLC")
+        approved = "North Shore LLC"
+        view = CheckReview(None, self.queue, first)
+        self.addCleanup(view.close)
+        view.issuer.setText(approved)
+        view.number.setText("000482")
+        view.confirm.click()
+        view.approve.click()
+        self.assertIsNotNone(view.filing)
+
+        reopened = ScanQueue(self.inbox, self.queue.database)
+        next_view = CheckReview(None, reopened, second)
+        self.addCleanup(next_view.close)
+        self.assertEqual(next_view.issuer.text(), approved)
+        self.assertEqual(next_view.number.text(), "000002")
+        self.assertTrue(next_view.destination.toPlainText().endswith("North Shore LLC - 000002.pdf"))
+        self.assertIn("Remembered", next_view.issuer.accessibleDescription())
+        self.assertFalse(next_view.approve.isEnabled())
+        next_view.confirm.click()
+        restore, = [action for action in next_view.issuer.actions() if action.text() == "Use scanned name"]
+        restore.trigger()
+        self.assertEqual(next_view.issuer.text(), "N0RTH SHORE LLC")
+        self.assertFalse(next_view.confirm.isChecked())
+        self.assertFalse(next_view.approve.isEnabled())
+        next_view.issuer.setText(approved)
+        next_view.confirm.click()
+        next_view.approve.click()
+        self.assertIsNotNone(next_view.filing)
+        app.processEvents()
+
+        # Accepting the suggestion doesn't teach it again. Withdraw its original source.
+        filed = next(row for row in reopened.records(True) if row["digest"] == first["digest"])
+        copies = reopened.filed_copies(filed["digest"])
+        reopened.correct_filing(filed, copies, lambda path: True)
+        self.assertEqual(reopened.maker_suggestions("N0rth Shore LLC"), ("N0rth Shore LLC", []))
+
+    def test_maker_corrections_handle_conflicts_refiling_and_failed_publication(self):
+        scanned = "Examp1e Services LLC"
+        first, second = self._maker_records(scanned, scanned)
+        marks = decode_finding(first).marks
+        north, south = "Example North LLC", "Example South LLC"
+        with patch("workflows.check_scanning.intake._publish_copy", side_effect=OSError("unavailable")):
+            with self.assertRaises(OSError):
+                self.queue.file(first, marks, north, "001")
+        self.assertEqual(self.queue.maker_suggestions(scanned), (scanned, []))
+
+        self.queue.file(first, marks, north, "001")
+        self.assertEqual(self.queue.maker_suggestions(scanned), (north, [north]))
+        self.assertEqual(self.queue.maker_suggestions("Examp1e Services Inc")[0], "Examp1e Services Inc")
+        # Recovering a receipt does not publish or remember the supplied new name.
+        self.queue.file(first, marks, south, "003")
+        self.assertEqual(self.queue.maker_suggestions(scanned), (north, [north]))
+
+        self.queue.file(second, marks, south, "002", suggested_issuer=north)
+        self.assertEqual(self.queue.maker_suggestions(scanned), (scanned, [north, south]))
+        filed = next(row for row in self.queue.records(True) if row["digest"] == first["digest"])
+        self.queue.file(filed, marks, south, "001")
+        self.assertEqual(self.queue.maker_suggestions(scanned), (south, [south]))
+        self.assertEqual(decode_finding(filed).issuer, scanned)
+
+    def test_missing_maker_offers_manual_completion_only_and_skips_do_not_teach(self):
+        os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+        from PySide6.QtWidgets import QApplication
+        from app.gui.pages.check_scans import CheckReview
+
+        app = QApplication.instance() or QApplication([])
+        first, second, third = self._maker_records("", "", "")
+        marks = decode_finding(first).marks
+        self.queue.file(first, marks, "North Shore Dental", "001")
+        self.queue.file(second, marks, "Example 44000123456", "002")
+        view = CheckReview(None, self.queue, third)
+        self.addCleanup(view.close)
+        self.assertEqual(view.issuer.text(), "")
+        completer = view.issuer.completer()
+        completer.setCompletionPrefix("nor")
+        self.assertEqual(completer.currentCompletion(), "North Shore Dental")
+        view.issuer.setText("Skipped LLC")
+        view.skip()
+        app.processEvents()
+        self.assertEqual(self.queue.maker_suggestions(""), ("", ["North Shore Dental"]))
+
     def test_legacy_checks_refresh_fields_once_without_changing_filing_or_marks(self):
         for i, name in enumerate(("current.pdf", "filed.pdf", "unrelated.pdf")):
             (self.inbox / name).write_bytes(packet(picture(True)) + f"\n%{i}\n".encode())

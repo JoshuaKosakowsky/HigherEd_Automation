@@ -20,7 +20,7 @@ from shared.mines_paths import (
     MinesPathError, get_cashnet_copies_directory, get_controller_documents_directory, get_papercut_scan_directory,
 )
 from shared.user_settings import get_user_settings_path
-from .detection import NEEDS_REVIEW, Box, Finding, Mark
+from .detection import NEEDS_REVIEW, Box, Finding, Mark, maker_key
 from .documents import inspect_pdf, local_ocr, page_count, redact_pdf
 
 
@@ -147,6 +147,8 @@ class ScanQueue:
                     digest TEXT NOT NULL, target TEXT NOT NULL, checksum TEXT NOT NULL,
                     PRIMARY KEY (digest, target));
                 CREATE TABLE IF NOT EXISTS filing_corrections (digest TEXT PRIMARY KEY);
+                CREATE TABLE IF NOT EXISTS maker_corrections (
+                    digest TEXT PRIMARY KEY, detected TEXT NOT NULL, approved TEXT NOT NULL);
             """)
             db.execute("UPDATE scans SET status=? WHERE status=?", (NEEDS_REVIEW, "Needs a look"))
             db.execute(
@@ -164,6 +166,31 @@ class ScanQueue:
         with self.connect() as db:
             rows = db.execute("SELECT * FROM scans WHERE status != 'Not a PDF' ORDER BY mtime, name").fetchall()
         return rows if include_other else [row for row in rows if is_pending_review(row)]
+
+    def maker_suggestions(self, detected: str) -> tuple[str, list[str]]:
+        """Return the review default and names available for manual completion."""
+        key = maker_key(detected)
+        with self.connect() as db:
+            rows = db.execute("""
+                SELECT approved, MAX(detected = ?) AS matched
+                FROM maker_corrections GROUP BY approved ORDER BY approved COLLATE NOCASE
+            """, (key,)).fetchall()
+        matches = [row["approved"] for row in rows if key and row["matched"]]
+        default = matches[0] if len(matches) == 1 else detected
+        return default, [row["approved"] for row in rows]
+
+    @staticmethod
+    def _remember_maker(db: sqlite3.Connection, digest: str, detected: str, suggested: str, approved: str) -> None:
+        # Accepting a suggestion is not independent evidence. Withdrawal of
+        # the original correction must still remove its effect on later scans.
+        if approved == suggested:
+            return
+        db.execute("DELETE FROM maker_corrections WHERE digest=?", (digest,))
+        if maker_key(approved):
+            db.execute(
+                "INSERT INTO maker_corrections(digest, detected, approved) VALUES(?,?,?)",
+                (digest, maker_key(detected), approved),
+            )
 
     def known_versions(self) -> dict[str, tuple[int, int, int] | None]:
         with self.connect() as db:
@@ -227,6 +254,7 @@ class ScanQueue:
             db.execute("UPDATE scans SET status='Unrelated' WHERE digest=?", (digest,))
             db.execute("DELETE FROM publications WHERE digest=?", (digest,))
             db.execute("DELETE FROM repeat_publications WHERE digest=?", (digest,))
+            db.execute("DELETE FROM maker_corrections WHERE digest=?", (digest,))
             remaining = {}
             for path, checksum in confirmed_copies.items():
                 other_owner = db.execute(
@@ -247,9 +275,13 @@ class ScanQueue:
                     remaining[path] = "Could not move this copy to the Recycle Bin."
             return remaining
 
-    def file(self, record, marks, issuer: str, number: str, *, expected_output: Path | None = None) -> FiledScan:
-        if decode_finding(record).status == "Multiple check pages":
+    def file(self, record, marks, issuer: str, number: str, *, expected_output: Path | None = None,
+             suggested_issuer: str | None = None) -> FiledScan:
+        finding = decode_finding(record)
+        if finding.status == "Multiple check pages":
             raise ValueError("Separate or verify this multi-check packet manually before filing.")
+        if suggested_issuer is None:
+            suggested_issuer = finding.issuer
         target = review_output_path(record, issuer, number)
         if expected_output is not None and expected_output != target:
             raise ValueError("The destination changed. Review the new path and confirm again.")
@@ -293,6 +325,7 @@ class ScanQueue:
                     # Keep the initial receipt for deduplication and track repeat copies for corrections.
                     db.execute("INSERT OR REPLACE INTO repeat_publications VALUES(?,?,?)",
                                (digest, str(target), checksum))
+                    self._remember_maker(db, digest, finding.issuer, suggested_issuer, issuer.strip())
                     _publish_copy(stage, target)
                     return filing
                 pending = db.execute("SELECT target FROM publications WHERE digest=?", (digest,)).fetchone()
@@ -305,6 +338,7 @@ class ScanQueue:
                 intent = db.execute("SELECT target, checksum FROM publications WHERE digest=?", (digest,)).fetchone()
                 if tuple(intent) != (str(target), checksum):
                     raise ValueError("Another review changed this filing. Reopen the queue.")
+                self._remember_maker(db, digest, finding.issuer, suggested_issuer, issuer.strip())
                 _publish_copy(stage, target)
                 db.execute("UPDATE publications SET completed=1 WHERE digest=?", (digest,))
                 db.execute("DELETE FROM filing_corrections WHERE digest=?", (digest,))
