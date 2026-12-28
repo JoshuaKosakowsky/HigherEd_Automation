@@ -22,7 +22,7 @@ from app.gui.theme import (
     BLASTER_BLUE, COLORADO_RED, EARTH_BLUE, MUTED, RED_FLANNEL, apply_theme, brand_logo,
     button, card, label,
 )
-from shared.mines_paths import MinesPathError, get_papercut_scan_directory
+from shared.mines_paths import MinesPathError, get_papercut_scan_directory, get_shared_gui_access_path
 from workflows.check_scanning.detection import Box, Mark
 from workflows.check_scanning.documents import page_count, page_pixels
 from workflows.check_scanning.intake import (
@@ -652,6 +652,8 @@ class CheckInbox(QDialog):
         else:
             saved_status = f"{len(self.saved)} saved this session. " if self.saved else ""
             self.status.setText(f"{saved_status}{len(records)} shown. Watching for new scans.")
+        if self.queue.maker_share and self.queue.maker_share.warning:
+            self.status.setText(f"{self.status.text()}\n{self.queue.maker_share.warning}")
         self.update_actions()
 
     def update_actions(self, *_):
@@ -818,6 +820,8 @@ class CheckInbox(QDialog):
         body.setContentsMargins(20, 16, 20, 16)
         body.setSpacing(12)
         layout.addLayout(body, 1)
+        if self.queue.maker_share and self.queue.maker_share.warning:
+            body.addWidget(label(self.queue.maker_share.warning, "warning"))
         results, content = card()
         content.setContentsMargins(18, 14, 18, 14)
         content.setSpacing(9)
@@ -950,7 +954,9 @@ class CheckInbox(QDialog):
 def main():
     app = QApplication(sys.argv)
     apply_theme(app)
-    inbox = CheckInbox(ScanQueue(get_papercut_scan_directory(), queue_path()))
+    queue = ScanQueue(get_papercut_scan_directory(), queue_path(),
+                      maker_directory=get_shared_gui_access_path().parent)
+    inbox = CheckInbox(queue)
     inbox.exec()
     return 0
 

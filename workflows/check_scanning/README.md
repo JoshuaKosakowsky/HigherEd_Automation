@@ -75,9 +75,11 @@ Check both suggestions before approval. Either field can be edited.
 ### Remembered makers
 
 When a cashier edits **Company / issuer** and successfully files the PDF,
-the local queue remembers the correction for that Windows user on that PC.
-Each review looks up the name when it opens, including checks already in the
-batch. This starts with corrections approved after the update.
+Check Scan Review saves the correction locally and shares it through the
+Bursar OneDrive folder. Opening the queue also publishes corrections learned
+on that PC before sharing was enabled. Each check looks up the latest locally
+synced names when its review opens, even in an existing batch. A review
+already on screen keeps the cashier's edits.
 
 For example, correcting `N0rth Shore, L.L.C.` to `North Shore LLC` also
 matches a later reading of `N0RTH SHORE LLC`. Matching ignores capitalization,
@@ -85,15 +87,38 @@ extra spaces, periods and commas. It keeps spelling and legal suffixes distinct.
 The **Remembered** label identifies a suggestion. The arrow in the field
 restores the name read from this scan. Editing still resets approval.
 
-If two different names were approved for the same reading, the field keeps
-the scanned name. A blank reading stays blank. Typing the start of a name
-offers previously corrected makers for manual selection.
+If two cashiers approve different names for the same reading, the field
+keeps the scanned name. A blank reading stays blank. Typing the start of a
+name offers previously corrected makers from all available queues.
 
-The correction table stores the normalized name, approved name and source
-fingerprint. It uses no check numbers or MICR data for matching. Removing
-the PaperCut original after filing keeps the correction. Withdrawing a
-mistaken filing with **Not a check** removes that scan's correction. Skips,
-failed saves and accepting an unchanged suggestion do not teach new names.
+Each local queue writes one `check_makers.<random-id>.json` beside
+`gui_access.json` under the business OneDrive root in
+`GRP-Bursar Office - General\Y-Brswork\Staff Folders\.highered_automation`.
+Separate files let two cashiers save while offline without replacing each
+other's changes. OneDrive sync determines when another PC sees an update.
+The files contain a format version and distinct pairs of normalized scanned
+names and approved names. Scan fingerprints, check numbers, MICR data and
+filing receipts stay out of these files. The background watcher stays local.
+
+Anyone with read access to these files can see maker names. Cashiers need
+permission to read shared names and create and replace their own JSON file.
+Check Scan Review leaves the access policy and its permissions unchanged.
+If the folder is missing or a file cannot be written, the queue displays a
+warning and keeps the correction locally. Sharing retries on the next review
+or queue launch. Unreadable files are skipped and left intact.
+
+Replacing a PC or resetting its local queue assigns a new file ID. The old
+file continues supplying suggestions. To identify it before retiring a
+queue, read the ID from that queue's SQLite database with
+`SELECT lower(hex(token)) FROM maker_publisher WHERE id = 1`. Retain the
+file to keep those names or archive it outside the shared folder to withdraw
+that queue's suggestions once the old queue is out of use.
+
+Removing the PaperCut original after filing keeps the correction. Withdrawing
+a mistaken filing with **Not a check** removes that scan's contribution on
+the originating PC and updates its shared file. An independently approved
+correction from another check still counts. Skips, failed saves and accepting
+an unchanged suggestion do not teach new names.
 
 ### Review controls
 

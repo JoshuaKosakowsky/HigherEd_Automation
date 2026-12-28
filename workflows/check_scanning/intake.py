@@ -22,6 +22,7 @@ from shared.mines_paths import (
 from shared.user_settings import get_user_settings_path
 from .detection import NEEDS_REVIEW, Box, Finding, Mark, maker_key
 from .documents import inspect_pdf, local_ocr, page_count, redact_pdf
+from .maker_sharing import MakerPairs, MakerShare
 
 
 FIELD_VERSION = 2
@@ -130,9 +131,10 @@ def _publish_copy(stage: Path, target: Path) -> None:
 
 
 class ScanQueue:
-    def __init__(self, inbox: Path, database: Path):
+    def __init__(self, inbox: Path, database: Path, *, maker_directory: Path | None = None):
         self.inbox = inbox
         self.database = database
+        self.maker_share: MakerShare | None = None
         database.parent.mkdir(parents=True, exist_ok=True)
         with self.connect() as db:
             db.executescript("""
@@ -149,12 +151,20 @@ class ScanQueue:
                 CREATE TABLE IF NOT EXISTS filing_corrections (digest TEXT PRIMARY KEY);
                 CREATE TABLE IF NOT EXISTS maker_corrections (
                     digest TEXT PRIMARY KEY, detected TEXT NOT NULL, approved TEXT NOT NULL);
+                CREATE TABLE IF NOT EXISTS maker_publisher (
+                    id INTEGER PRIMARY KEY CHECK(id=1), token BLOB NOT NULL);
             """)
             db.execute("UPDATE scans SET status=? WHERE status=?", (NEEDS_REVIEW, "Needs a look"))
             db.execute(
                 "UPDATE scans SET finding=json_set(finding,'$.status',?) WHERE json_extract(finding,'$.status')=?",
                 (NEEDS_REVIEW, "Needs a look"),
             )
+            if maker_directory is not None:
+                # Identify this local queue without exposing a login, machine name or scan digest.
+                db.execute("INSERT OR IGNORE INTO maker_publisher VALUES(1, randomblob(16))")
+                token, = db.execute("SELECT token FROM maker_publisher WHERE id=1").fetchone()
+                self.maker_share = MakerShare(maker_directory, token.hex())
+        self._publish_makers()
 
     @contextmanager
     def connect(self):
@@ -167,17 +177,30 @@ class ScanQueue:
             rows = db.execute("SELECT * FROM scans WHERE status != 'Not a PDF' ORDER BY mtime, name").fetchall()
         return rows if include_other else [row for row in rows if is_pending_review(row)]
 
+    def _local_makers(self) -> MakerPairs:
+        with self.connect() as db:
+            rows = db.execute("SELECT DISTINCT detected, approved FROM maker_corrections")
+            return {(row["detected"], row["approved"]) for row in rows}
+
+    def _publish_makers(self) -> None:
+        if self.maker_share is not None:
+            try:
+                self.maker_share.publish(self._local_makers())
+            except sqlite3.Error:
+                # A sharing failure after commit must not report a failed PDF filing.
+                self.maker_share.write_warning = "Maker sharing will retry when the local queue is available."
+
     def maker_suggestions(self, detected: str) -> tuple[str, list[str]]:
         """Return the review default and names available for manual completion."""
         key = maker_key(detected)
-        with self.connect() as db:
-            rows = db.execute("""
-                SELECT approved, MAX(detected = ?) AS matched
-                FROM maker_corrections GROUP BY approved ORDER BY approved COLLATE NOCASE
-            """, (key,)).fetchall()
-        matches = [row["approved"] for row in rows if key and row["matched"]]
-        default = matches[0] if len(matches) == 1 else detected
-        return default, [row["approved"] for row in rows]
+        pairs = self._local_makers()
+        if self.maker_share is not None:
+            if self.maker_share.write_warning:
+                self.maker_share.publish(pairs)
+            pairs.update(self.maker_share.other_corrections())
+        matches = {name for scanned, name in pairs if key and key == scanned}
+        default = next(iter(matches)) if len(matches) == 1 else detected
+        return default, sorted({name for _, name in pairs}, key=lambda name: (name.casefold(), name))
 
     @staticmethod
     def _remember_maker(db: sqlite3.Connection, digest: str, detected: str, suggested: str, approved: str) -> None:
@@ -273,7 +296,8 @@ class ScanQueue:
                     remaining[path] = str(error)
                 except OSError:
                     remaining[path] = "Could not move this copy to the Recycle Bin."
-            return remaining
+        self._publish_makers()
+        return remaining
 
     def file(self, record, marks, issuer: str, number: str, *, expected_output: Path | None = None,
              suggested_issuer: str | None = None) -> FiledScan:
@@ -327,22 +351,24 @@ class ScanQueue:
                                (digest, str(target), checksum))
                     self._remember_maker(db, digest, finding.issuer, suggested_issuer, issuer.strip())
                     _publish_copy(stage, target)
-                    return filing
-                pending = db.execute("SELECT target FROM publications WHERE digest=?", (digest,)).fetchone()
-                if pending and Path(pending["target"]).exists():
-                    raise ValueError("A copy was already filed. Reopen the queue to reconcile it.")
-                db.execute("INSERT OR REPLACE INTO publications(digest,target,checksum) VALUES(?,?,?)",
-                           (digest, str(target), checksum))
-            with self.connect() as db:
-                db.execute("BEGIN IMMEDIATE")
-                intent = db.execute("SELECT target, checksum FROM publications WHERE digest=?", (digest,)).fetchone()
-                if tuple(intent) != (str(target), checksum):
-                    raise ValueError("Another review changed this filing. Reopen the queue.")
-                self._remember_maker(db, digest, finding.issuer, suggested_issuer, issuer.strip())
-                _publish_copy(stage, target)
-                db.execute("UPDATE publications SET completed=1 WHERE digest=?", (digest,))
-                db.execute("DELETE FROM filing_corrections WHERE digest=?", (digest,))
-                db.execute("UPDATE scans SET status='Filed' WHERE digest=?", (digest,))
+                else:
+                    pending = db.execute("SELECT target FROM publications WHERE digest=?", (digest,)).fetchone()
+                    if pending and Path(pending["target"]).exists():
+                        raise ValueError("A copy was already filed. Reopen the queue to reconcile it.")
+                    db.execute("INSERT OR REPLACE INTO publications(digest,target,checksum) VALUES(?,?,?)",
+                               (digest, str(target), checksum))
+            if not repeat_review:
+                with self.connect() as db:
+                    db.execute("BEGIN IMMEDIATE")
+                    intent = db.execute("SELECT target, checksum FROM publications WHERE digest=?", (digest,)).fetchone()
+                    if tuple(intent) != (str(target), checksum):
+                        raise ValueError("Another review changed this filing. Reopen the queue.")
+                    self._remember_maker(db, digest, finding.issuer, suggested_issuer, issuer.strip())
+                    _publish_copy(stage, target)
+                    db.execute("UPDATE publications SET completed=1 WHERE digest=?", (digest,))
+                    db.execute("DELETE FROM filing_corrections WHERE digest=?", (digest,))
+                    db.execute("UPDATE scans SET status='Filed' WHERE digest=?", (digest,))
+            self._publish_makers()
             return filing
         finally:
             stage.unlink(missing_ok=True)

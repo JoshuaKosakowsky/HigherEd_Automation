@@ -2,6 +2,7 @@
 
 from datetime import date
 import io
+import json
 import os
 from pathlib import Path
 import subprocess
@@ -17,6 +18,7 @@ import pypdfium2 as pdf
 
 from shared.mines_paths import (
     get_cashnet_copies_directory, get_controller_documents_directory, get_papercut_scan_directory,
+    get_shared_gui_access_path,
 )
 from app.gui.services.process import python_module_launch
 from workflows.check_scanning.detection import Box, Line, Mark, inspect_page
@@ -108,7 +110,7 @@ class CheckScanTests(unittest.TestCase):
     def index(self, intake):
         with patch("workflows.check_scanning.intake.monotonic", side_effect=[1, 4]):
             intake.poll()
-            self.assertFalse(self.queue.records(True))
+            self.assertFalse(intake.queue.records(True))
             intake.poll()
 
     def test_exact_business_paths_year_rollover_and_safe_names(self):
@@ -252,10 +254,11 @@ class CheckScanTests(unittest.TestCase):
         self.assertEqual([r["name"] for r in self.queue.records()], ["broken.pdf"])
         self.assertEqual(self.source[:5], b"%PDF-")
 
-    def _maker_records(self, *makers):
+    def _maker_records(self, *makers, queue=None):
+        queue = queue or self.queue
         source = packet(picture(True))
         for i in range(len(makers)):
-            (self.inbox / f"check-{i}.pdf").write_bytes(source + f"\n% copy {i}\n".encode())
+            (queue.inbox / f"check-{i}.pdf").write_bytes(source + f"\n% copy {i}\n".encode())
         readings = enumerate(makers, 1)
 
         def recognize(_):
@@ -270,8 +273,8 @@ class CheckScanTests(unittest.TestCase):
                 lines.append(Line(f"Maker: {maker}", Box(.05, .07, .39, .12)))
             return lines
 
-        self.index(ScanIntake(self.queue, recognize))
-        return sorted(self.queue.records(), key=lambda row: decode_finding(row).number)
+        self.index(ScanIntake(queue, recognize))
+        return sorted(queue.records(), key=lambda row: decode_finding(row).number)
 
     def test_approved_maker_is_available_to_already_indexed_reviews_and_can_be_restored(self):
         os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -359,6 +362,133 @@ class CheckScanTests(unittest.TestCase):
         view.skip()
         app.processEvents()
         self.assertEqual(self.queue.maker_suggestions(""), ("", ["North Shore Dental"]))
+
+    def test_shared_makers_publish_existing_corrections_and_withdraw_without_copying_receipts(self):
+        from app.gui.pages import check_scans
+
+        access = get_shared_gui_access_path()
+        access.parent.mkdir(parents=True)
+        access.write_bytes(b'{"policy":"untouched"}')
+        other = ScanQueue(self.root / "other", self.root / "other.db", maker_directory=access.parent)
+        other.inbox.mkdir()
+        scanned, approved = "N0RTH SHORE LLC", "North Shore LLC"
+        second, = self._maker_records(scanned, queue=other)
+        first, = self._maker_records("N0rth Shore, L.L.C.")
+        self.queue.file(first, decode_finding(first).marks, approved, "000482")
+        self.assertEqual(other.maker_suggestions(scanned), (scanned, []))
+
+        # Launching review with an existing queue publishes its old corrections.
+        with (patch.object(check_scans, "QApplication"), patch.object(check_scans, "apply_theme"),
+              patch.object(check_scans, "queue_path", return_value=self.queue.database),
+              patch.object(check_scans, "CheckInbox") as inbox):
+            self.assertEqual(check_scans.main(), 0)
+        writer, = inbox.call_args.args
+        snapshot, = access.parent.glob("check_makers.*.json")
+        self.assertRegex(snapshot.name, r"^check_makers\.[0-9a-f]{32}\.json$")
+        self.assertEqual(json.loads(snapshot.read_bytes()), {
+            "version": 1, "corrections": [{"detected": "n0rth shore llc", "approved": approved}],
+        })
+        self.assertEqual(other.maker_suggestions(decode_finding(second).issuer), (approved, [approved]))
+        self.assertEqual(other.maker_suggestions(""), ("", [approved]))
+        self.assertEqual(other.filed_copies(first["digest"]), {})
+        other.file(second, decode_finding(second).marks, approved, "000483", suggested_issuer=approved)
+        self.assertEqual(list(access.parent.glob("check_makers.*.json")), [snapshot])
+
+        with patch("workflows.check_scanning.maker_sharing.os.replace") as replace:
+            writer = ScanQueue(self.inbox, writer.database, maker_directory=access.parent)
+            replace.assert_not_called()
+        filed, = writer.records(True)
+        writer.correct_filing(filed, writer.filed_copies(filed["digest"]), lambda _: True)
+        self.assertEqual(json.loads(snapshot.read_bytes())["corrections"], [])
+        self.assertEqual(other.maker_suggestions(scanned), (scanned, []))
+        self.assertEqual(access.read_bytes(), b'{"policy":"untouched"}')
+
+    def test_independent_cashiers_sync_conflicting_corrections_and_refiling(self):
+        # Simulate two PCs approving while offline, then exchanging their files.
+        left, right = self.root / "left", self.root / "right"
+        left.mkdir()
+        right.mkdir()
+        writer = ScanQueue(self.inbox, self.queue.database, maker_directory=left)
+        other = ScanQueue(self.root / "other", self.root / "other.db", maker_directory=right)
+        other.inbox.mkdir()
+        scanned, north, south = "Examp1e Services LLC", "Example North LLC", "Example South LLC"
+        first, = self._maker_records(scanned, queue=writer)
+        second, = self._maker_records(scanned, queue=other)
+        marks = decode_finding(first).marks
+        with patch("workflows.check_scanning.intake._publish_copy", side_effect=OSError):
+            with self.assertRaises(OSError):
+                writer.file(first, marks, north, "001")
+        self.assertFalse(list(left.iterdir()))
+        writer.file(first, marks, north, "001")
+        other.file(second, marks, south, "002")
+        a, = left.iterdir()
+        b, = right.iterdir()
+        self.assertNotEqual(a.name, b.name)
+        (left / b.name).write_bytes(b.read_bytes())
+        (right / a.name).write_bytes(a.read_bytes())
+        for queue in (writer, other):
+            self.assertEqual(queue.maker_suggestions(scanned), (scanned, [north, south]))
+
+        filed, = writer.records(True)
+        writer.file(filed, marks, south, "001")
+        self.assertEqual((left / b.name).read_bytes(), b.read_bytes())
+        (right / a.name).write_bytes(a.read_bytes())
+        self.assertEqual(other.maker_suggestions(scanned), (south, [south]))
+        writer.correct_filing(filed, writer.filed_copies(filed["digest"]), lambda _: True)
+        (right / a.name).write_bytes(a.read_bytes())
+        self.assertEqual(other.maker_suggestions(scanned), (south, [south]))
+
+    def test_missing_or_unwritable_maker_folder_preserves_local_filing_and_retries(self):
+        folder = get_shared_gui_access_path().parent
+        writer = ScanQueue(self.inbox, self.queue.database, maker_directory=folder)
+        scanned, approved = "Examp1e Services LLC", "Example Services LLC"
+        first, = self._maker_records(scanned)
+        saved = writer.file(first, decode_finding(first).marks, approved, "001")
+        self.assertTrue(saved.output.is_file())
+        self.assertEqual(writer.maker_suggestions(scanned), (approved, [approved]))
+        self.assertTrue(writer.maker_share.warning)
+        self.assertFalse(folder.exists())
+
+        folder.mkdir(parents=True)
+        self.assertEqual(writer.maker_suggestions(scanned), (approved, [approved]))
+        self.assertFalse(writer.maker_share.warning)
+        snapshot, = folder.iterdir()
+        previous = snapshot.read_bytes()
+        filed, = writer.records(True)
+        with patch("workflows.check_scanning.maker_sharing.os.replace", side_effect=PermissionError):
+            writer.correct_filing(filed, writer.filed_copies(filed["digest"]), lambda _: True)
+            self.assertEqual(writer.maker_suggestions(scanned), (scanned, []))
+            self.assertTrue(writer.maker_share.warning)
+            self.assertEqual(snapshot.read_bytes(), previous)
+            self.assertEqual(list(folder.iterdir()), [snapshot])
+        writer.maker_suggestions(scanned)
+        self.assertFalse(writer.maker_share.warning)
+        self.assertEqual(json.loads(snapshot.read_bytes())["corrections"], [])
+
+    def test_bad_shared_maker_files_are_preserved_and_do_not_hide_valid_files(self):
+        folder = get_shared_gui_access_path().parent
+        folder.mkdir(parents=True)
+        writer = ScanQueue(self.inbox, self.queue.database, maker_directory=folder)
+        scanned, approved = "Examp1e Services LLC", "Example Services LLC"
+        first, = self._maker_records(scanned)
+        writer.file(first, decode_finding(first).marks, approved, "001")
+        other = ScanQueue(self.inbox, self.root / "peer.db", maker_directory=folder)
+        damaged = folder / f"check_makers.{'1' * 32}.json"
+        for content in (b"{", b'{"version":2,"corrections":[]}', json.dumps({
+            "version": 1, "corrections": [{"detected": "examp1e services llc", "approved": "Example 44000123456"}],
+        }).encode()):
+            damaged.write_bytes(content)
+            self.assertEqual(other.maker_suggestions(scanned), (approved, [approved]))
+            self.assertTrue(other.maker_share.warning)
+            self.assertEqual(damaged.read_bytes(), content)
+        damaged.unlink()
+        self.assertEqual(other.maker_suggestions(scanned), (approved, [approved]))
+        self.assertFalse(other.maker_share.warning)
+        writer.maker_share.path.write_bytes(b'{"version":2}')
+        reopened = ScanQueue(self.inbox, self.queue.database, maker_directory=folder)
+        self.assertEqual(reopened.maker_suggestions(scanned), (approved, [approved]))
+        self.assertTrue(reopened.maker_share.warning)
+        self.assertEqual(writer.maker_share.path.read_bytes(), b'{"version":2}')
 
     def test_legacy_checks_refresh_fields_once_without_changing_filing_or_marks(self):
         for i, name in enumerate(("current.pdf", "filed.pdf", "unrelated.pdf")):
