@@ -372,10 +372,15 @@ class CheckReview(QDialog):
             - 2 * panel.frameWidth() - details.verticalScrollBar().sizeHint().width()
         )
         form.addWidget(self.approval_status)
-        self.confirm = QCheckBox("I checked all pages, the filename,\nand MICR and signature coverage.")
-        form.addWidget(self.confirm)
+
+        # Keep the required confirmation visible even when Check details scrolls.
+        confirmation = QHBoxLayout()
+        confirmation.setContentsMargins(16, 6, 16, 0)
+        layout.addLayout(confirmation)
+        self.confirm = QCheckBox("I checked all pages, the filename, and MICR and signature coverage.")
+        confirmation.addWidget(self.confirm, 0, Qt.AlignmentFlag.AlignRight)
         actions = QHBoxLayout()
-        actions.setContentsMargins(16, 12, 16, 14)
+        actions.setContentsMargins(16, 4, 16, 14)
         actions.setSpacing(10)
         layout.addLayout(actions)
         control("Skip for now", self.skip, actions)

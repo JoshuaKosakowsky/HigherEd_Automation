@@ -195,9 +195,10 @@ from another PC, since simultaneous offline updates can conflict.
 - Inspect backup pages and the opaque **Redacted preview**. If a single scan
   contains separate checks or unrelated documents, separate the packet before
   filing. Multiple detected check pages are held for manual handling.
-- The approval area shows the remaining steps. Open every page, add any missing
-  MICR or signature boxes, and resolve filename errors. Then check the review
-  confirmation to enable **Approve & Next**. Changes to the filename or boxes
+- **Check details** shows the remaining steps. Open every page, add any missing
+  MICR or signature boxes, and resolve filename errors. The review confirmation
+  stays above the action buttons even when you scroll through the details.
+  Check it to enable **Approve & Next**. Changes to the filename or boxes
   require a fresh confirmation.
 - **Approve & Next** follows the batch selected when review started, including
   any previously filed scans explicitly selected for retesting. **Queue complete**

@@ -1084,19 +1084,10 @@ assert not ctypes.windll.kernel32.GetConsoleWindow()
             "resized": True, "minimized": True, "restored": True, "remaximized": True, "zoom": "100%",
         })
 
-    def test_review_keeps_long_names_and_filing_controls_usable_when_resized(self):
-        os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-        from PySide6.QtWidgets import QApplication, QPushButton
-        from app.gui.pages.check_scans import CheckReview, ScanName
-        from app.gui.theme import apply_theme
+    def _resized_review(self, app, record):
+        from app.gui.pages.check_scans import CheckReview
 
-        app = QApplication.instance() or QApplication([])
-        apply_theme(app)
-        name = "scan_" + "W" * 100 + "_001.pdf"
-        (self.inbox / name).write_bytes(self.source)
-        self.index(ScanIntake(self.queue, lambda _: []))
-        record, = self.queue.records()
-        view = CheckReview(None, self.queue, record, Path(name), "Reviewing 2 of 3")
+        view = CheckReview(None, self.queue, record, Path(record["name"]), "Reviewing 2 of 3")
         self.addCleanup(view.close)
         view.issuer.setText("Example Company " * 9)
         view.number.setText("000482")
@@ -1107,6 +1098,21 @@ assert not ctypes.windll.kernel32.GetConsoleWindow()
         view.showNormal()
         view.resize(900, 620)
         app.processEvents()
+        return view
+
+    def test_review_keeps_long_names_and_filing_controls_usable_when_resized(self):
+        os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+        from PySide6.QtWidgets import QApplication, QPushButton
+        from app.gui.pages.check_scans import ScanName
+        from app.gui.theme import apply_theme
+
+        app = QApplication.instance() or QApplication([])
+        apply_theme(app)
+        name = "scan_" + "W" * 100 + "_001.pdf"
+        (self.inbox / name).write_bytes(self.source)
+        self.index(ScanIntake(self.queue, lambda _: []))
+        record, = self.queue.records()
+        view = self._resized_review(app, record)
 
         names = view.findChildren(ScanName)
         self.assertEqual({item.toolTip() for item in names}, {name, f"Saved {name}"})
@@ -1123,6 +1129,39 @@ assert not ctypes.windll.kernel32.GetConsoleWindow()
         self.assertFalse(view.approve.isEnabled())
         tools = {button.accessibleName() for button in view.findChildren(QPushButton)}
         self.assertTrue({"Previous page", "Next page", "Zoom in", "Zoom out"} <= tools)
+
+    def test_review_confirmation_stays_visible_at_each_interface_zoom(self):
+        os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+        from PySide6.QtWidgets import QApplication, QScrollArea
+        from app.gui.theme import apply_theme
+
+        app = QApplication.instance() or QApplication([])
+        self.addCleanup(apply_theme, app)
+        (self.inbox / "review.pdf").write_bytes(self.source)
+        self.index(ScanIntake(self.queue, lambda _: []))
+        record, = self.queue.records()
+
+        for zoom in (75, 85, 100, 115, 125, 150):
+            with self.subTest(zoom=zoom):
+                apply_theme(app, zoom_percent=zoom)
+                view = self._resized_review(app, record)
+                details = next(area for area in view.findChildren(QScrollArea)
+                               if area.isAncestorOf(view.issuer))
+                scroll = details.verticalScrollBar()
+                for position in (scroll.minimum(), scroll.maximum()):
+                    scroll.setValue(position)
+                    app.processEvents()
+                    for control in (view.confirm, view.approve):
+                        self.assertEqual(control.visibleRegion().boundingRect(), control.rect())
+
+                self.assertTrue(view.confirm.isEnabled())
+                self.assertFalse(view.approve.isEnabled())
+                view.confirm.click()
+                self.assertTrue(view.approve.isEnabled())
+                view.number.setText("000483")
+                self.assertFalse(view.confirm.isChecked())
+                self.assertFalse(view.approve.isEnabled())
+                view.close()
 
     def test_preview_ctrl_wheel_and_normal_scroll(self):
         os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
