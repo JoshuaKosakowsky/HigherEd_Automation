@@ -153,6 +153,81 @@ class QtGuiTests(unittest.TestCase):
         window.current_page.search.setText("Refund")
         self.assertEqual(sum(not card.isHidden() for card, _ in window.current_page.cards), 1)
 
+    def home_groups(self):
+        return [
+            (heading.text(), [frame.findChild(QLabel, "section").text() for frame in frames])
+            for heading, frames in self.window.current_page.categories
+        ]
+
+    def test_admin_home_groups_workflows_alphabetically_by_primary_role(self):
+        home = self.open_app().current_page
+        self.assertEqual(self.home_groups(), [
+            ("Assistant Bursar", [
+                "1098-T Reconciliation", "Canadian TL11A Review", "CSMF Recon",
+                "Refund Review", "Textbook Brokers", "Textbook Recon",
+            ]),
+            ("Bursar", ["Student Testing Population"]),
+            ("Cashier", ["Check Scan Review", "Set Up Report Watcher"]),
+            ("Collections", ["W&F - Banner Recon", "Write-Off Activity Review"]),
+            ("Grad Contracts", ["1305 Graduate Contract Recon"]),
+            ("Office", ["Historical Trends", "Refresh Banner Detail Codes"]),
+        ])
+
+        for query, role, count in (
+            ("assistant bursar", "Assistant Bursar", 6),
+            ("Testing", "Bursar", 1),
+            ("Fee Assessment", "Bursar", 1),
+            ("Cashier Tools", "Cashier", 2),
+        ):
+            with self.subTest(query=query):
+                home.search.setText(query)
+                self.assertEqual([h.text() for h, _ in home.categories if not h.isHidden()], [role])
+                self.assertEqual(sum(not card.isHidden() for card, _ in home.cards), count)
+        home.search.setText("1098-T")
+        self.assertEqual(
+            [card.findChild(QLabel, "section").text() for card, _ in home.cards if not card.isHidden()],
+            ["1098-T Reconciliation", "Student Testing Population"],
+        )
+        home.search.setText("no such workflow")
+        self.assertTrue(all(heading.isHidden() for heading, _ in home.categories))
+        self.assertFalse(home.empty.isHidden())
+        home.search.clear()
+        self.assertTrue(all(not heading.isHidden() for heading, _ in home.categories))
+        self.assertTrue(home.empty.isHidden())
+
+    def test_shared_collections_report_keeps_its_role_in_grad_contracts_view(self):
+        self.payload["users"]["STAFF"]["view"] = "Grad Contracts"
+        self.payload["views"]["Grad Contracts"] = {
+            "workflows": ["graduate_contract_recon", "wf_mines_balance_recon", "write_off_activity"],
+        }
+        self.write_policy()
+        window = self.open_app("STAFF")
+        self.assertEqual(self.home_groups(), [
+            ("Collections", ["W&F - Banner Recon"]),
+            ("Grad Contracts", ["1305 Graduate Contract Recon"]),
+        ])
+        home = window.current_page
+        home.search.setText("collections")
+        self.assertEqual([h.text() for h, _ in home.categories if not h.isHidden()], ["Collections"])
+
+        self.payload["views"]["Grad Contracts"]["workflows"] = ["graduate_contract_recon"]
+        self.write_policy()
+        window.show_home()
+        self.assertEqual(self.home_groups(), [("Grad Contracts", ["1305 Graduate Contract Recon"])])
+
+    def test_backup_cashier_sees_only_granted_cashier_jobs_under_cashier(self):
+        self.payload["users"]["STAFF"]["view"] = "Third Party Specialist"
+        grants = ["check_scan_review"]
+        self.payload["views"]["Third Party Specialist"] = {"workflows": grants}
+        self.write_policy()
+        window = self.open_app("STAFF")
+        self.assertEqual(self.home_groups(), [("Cashier", ["Check Scan Review"])])
+
+        grants.append("setup_report_watcher")
+        self.write_policy()
+        window.show_home()
+        self.assertEqual(self.home_groups(), [("Cashier", ["Check Scan Review", "Set Up Report Watcher"])])
+
     def test_timestamped_outputs_refresh_on_selection_review_and_rerun(self):
         window = self.open_app()
         for workflow_id in ("refund_review", "graduate_contract_recon", "trends"):

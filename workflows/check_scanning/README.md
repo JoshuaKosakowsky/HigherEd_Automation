@@ -1,6 +1,6 @@
 # PaperCut check scan review
 
-The Cashier Tools workflow **Check Scan Review** watches the top level of the
+The **Cashier → Check Scan Review** workflow watches the top level of the
 signed-in user's business OneDrive folder `Apps/Scans for PaperCut MF`.
 All locally readable PDFs are eligible regardless of filename, employee login,
 case or batch. It recognizes PDFs by content even if a name has lost its

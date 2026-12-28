@@ -106,6 +106,8 @@ def apply_theme(application: QApplication, *, zoom_percent: int = 100) -> None:
         QLabel {{ background: transparent; }}
         QLabel#title {{ font-size: 28px; font-weight: 700; }}
         QLabel#section {{ font-size: 18px; font-weight: 700; }}
+        QLabel#workflowRole {{ color: {BLASTER_BLUE}; font-size: 22px; font-weight: 700;
+            padding: 6px 0 8px; border-bottom: 1px solid {LIGHT_BLUE}; }}
         QLabel#eyebrow {{ color: {BLASTER_BLUE}; font-size: 11px; font-weight: 700; }}
         QLabel#muted {{ color: {MUTED}; }}
         QLabel#field {{ font-weight: 600; }}

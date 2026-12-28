@@ -1,6 +1,6 @@
 # Student testing populations
 
-In **Testing → Student Testing Population**, choose **Fee Assessment** (default)
+In **Bursar → Student Testing Population**, choose **Fee Assessment** (default)
 or **1098-T** under **Testing type**. Each type keeps its own inputs while
 the form is open. Review shows the selected type and its fields only.
 Both use the Tableau **AR - Testing Population** export, the shared

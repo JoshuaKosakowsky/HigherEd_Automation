@@ -91,6 +91,7 @@ class WorkflowDefinition:
     )
     administrator_only: bool = False
     cancellable: bool = False
+    primary_role: str = "Unassigned"
 
     @property
     def default_mode(self) -> WorkflowMode | None:

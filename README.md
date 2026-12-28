@@ -76,8 +76,10 @@ Python or keep a PowerShell window open.
 
 Available workflows are based on the signed-in Windows login and the shared
 GUI access policy maintained by administrators from inside the app. The name saved
-during setup is used only for the welcome message. Open **Testing → Student
-Testing Population** and select **Fee Assessment** for a semester or **1098-T**
+during setup is used only for the welcome message. Every view groups available
+workflows alphabetically by primary role. Shared workflows keep their original
+role heading, so backup cashiers see their assigned cashier jobs under **Cashier**.
+Open **Bursar → Student Testing Population** and select **Fee Assessment** for a semester or **1098-T**
 for a calendar year. Both use the [population testing pipeline](workflows/population_testing/README.md).
 Other workflows include the manual-download **Refund Review** and the
 SFTP-backed **Textbook Brokers** preparation and archive workflow. Its second
@@ -135,7 +137,7 @@ As of 0.30.37, the default output is the current fiscal year and period under
 See the [W&F workflow guide](data_processing/wf_mines_balance_recon/README.md).
 
 Administrators can run [1098-T Reconciliation](query/AR/tax_1098t/README.md)
-under Accounts Receivable. Upload an Excel CWID list, select the calendar tax
+under **Assistant Bursar**. Upload an Excel CWID list, select the calendar tax
 year and choose TEST or PROD. The review workbook compares four TSAAREV totals
 to TSATAXN and shows which transactions and carryover explain the amounts.
 
@@ -323,7 +325,7 @@ from another computer. If the repository is in OneDrive, keep it available
 locally using **Always keep on this device**. A successful install followed by
 missing files needs investigation rather than repeated reinstallations.
 
-For incoming checks, **Cashier Tools → Check Scan Review** opens the PaperCut
+For incoming checks, **Cashier → Check Scan Review** opens the PaperCut
 intake and approval queue. See the [check scan workflow](workflows/check_scanning/README.md)
 for workstation setup, OneDrive filing locations and batch cleanup.
 

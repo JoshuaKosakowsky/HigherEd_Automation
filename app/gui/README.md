@@ -90,6 +90,18 @@ These display changes do not modify shared calendar data or workflow rules.
   The home page greets the employee by first name and uses `User` when settings
   are unavailable or invalid.
 
+The home page groups each person's available workflows by primary role.
+Headings and cards within each group sort alphabetically. For example, granting
+**W&F - Banner Recon** to a Grad Contracts view adds the card under
+**Collections** without granting other Collections workflows. A heading appears
+only when at least one accessible card matches the current search.
+
+Set `primary_role` in `workflow_registry.py` to match the
+[GitHub Project's Primary Role](https://github.com/users/JoshuaKosakowsky/projects/1/views/12)
+when adding or reassigning a workflow. The app reads this value locally.
+Everyone can search by role, category, workflow name or description.
+Role headings have no effect on access permissions.
+
 The integrated workflows are:
 
 - **Check Scan Review** (`check_scan_review`) opens the PaperCut review queue.
@@ -110,7 +122,7 @@ The integrated workflows are:
   under their own Windows login. Mac review can display the card but cannot
   install the task. The watcher handles the configured RDC filing and JPMLB
   CSV-to-XLSX workflows.
-- **Testing → Student Testing Population** has one **Testing type** selector.
+- **Bursar → Student Testing Population** has one **Testing type** selector.
   **Fee Assessment** defaults to a semester sample using credit and residency
   groups. **1098-T** takes the annual Tableau export, calendar year, roster
   and a new workbook path. Both forms default to 25%. Enter a student count
@@ -398,7 +410,7 @@ twelve source columns and rejects API-truncated results before saving. It does
 not yet match agency/Workday data or combine the collections-hold report.
 See [W&F extract configuration and examples](../../query/AR/activity/README.md#wf_mines_balance_transactionssql-wf---mines-balance-recon-source).
 
-In **0.23.4**, **Accounts Receivable → W&F - Banner Recon** accepts one combined
+Open **Collections → W&F - Banner Recon**. Since **0.23.4**, the workflow accepts one combined
 **W&F - Banner Recon** Insights export (`collections_tracking.sql`), or one direct
 PROD query for administrators. Staff use upload mode; the existing
 `wf_mines_balance_recon` permission remains unchanged. Legacy separate holds and
@@ -924,7 +936,7 @@ button callbacks.
 
 ## 1098-T Reconciliation (administrator)
 
-Under **Accounts Receivable**, open **1098-T Reconciliation**. Select a local
+Under **Assistant Bursar**, open **1098-T Reconciliation**. Select a local
 .xlsx or .xlsm workbook with CWIDs in the first worksheet's column A. An optional
 CWID header is supported. Paste IDs as values and store leading zeros as text.
 Review the calendar tax year, select TEST or PROD and choose a new .xlsx output
@@ -939,7 +951,7 @@ indicators as reported. See [data checks and examples](../../query/AR/tax_1098t/
 
 ## Write-Off Activity Review (administrator)
 
-Under **Accounts Receivable**, `write_off_activity` accepts a local .xlsx or
+Under **Collections**, **Write-Off Activity Review** accepts a local .xlsx or
 .xlsm file. The first worksheet's column A contains CWIDs as values, optionally
 headed CWID. Store leading zeros as text. The app ignores other columns and
 blank rows. Select a new .xlsx path in an approved folder. TEST is the default.
@@ -954,7 +966,7 @@ See [activity SQL and examples](../../query/AR/activity/README.md).
 
 ## Historical Trends (administrator)
 
-Historical Trends is registered in Accounts Receivable for administrators. It
+Administrators can find **Historical Trends** under **Office**. It
 uses the same Banner data and Outputs blocks, colors, source switching, and busy
 blocking as 1305 recon, without Workday inputs. Upload one annual TGIACCD workbook
 or CSV per fiscal year, or select Run SQL from PROD Insights. Upload mode derives

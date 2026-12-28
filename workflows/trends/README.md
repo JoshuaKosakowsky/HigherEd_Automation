@@ -1,7 +1,7 @@
 # Historical Trends
 
 Historical Trends is available in the app's **Administrator** view under
-Accounts Receivable. Its form uses the same **Banner data** and **Outputs**
+**Office**. Its form uses the same **Banner data** and **Outputs**
 blocks as 1305 recon, without Workday inputs. Choose one of two sources:
 
 - **Upload annual TGIACCD files** (default): browse, drop, or paste one path per
