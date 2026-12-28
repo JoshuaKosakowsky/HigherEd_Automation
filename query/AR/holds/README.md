@@ -236,6 +236,41 @@ SOAHOLD, including duplicates, paid accounts and blanks. Confirm unique current
 identities and detail-code definitions. Insights replication delay still applies.
 The existing delinquency outreach report's any-CO exclusion is unchanged.
 
+## TSAACCT delinquency codes and current balances
+
+Run [`tsaacct_delinquency_balances.sql`](tsaacct_delinquency_balances.sql) as a
+native Banner Insights question with no parameters. The AR Analyst / Collections
+Specialist can review every nonblank TSAACCT delinquency code alongside the
+account's current net balance ([#92](https://github.com/JoshuaKosakowsky/HigherEd_Automation/issues/92)).
+The query reads `TAISMGR.TBBACCT.TBBACCT_DELI_CODE`, the same field used for
+[RH](#rh-delinquency-review). It includes new codes automatically. Student
+history, enrollment, dates, other holds and balance sign do not limit the list.
+
+Each row shows **CWID**, **Last Name**, **First Name**, **Delinquency Code**
+and **Current Account Balance**. Codes are trimmed, uppercased and sorted by
+code, then name and CWID. Repeated copies of a code on one account collapse
+to one row. Different codes on the same account each show its full balance.
+Count that balance only once when totaling accounts. Identity fields stay
+blank if there is no unique current SPRIDEN record with a CWID.
+
+As in the [current-term report](#current-term-students-with-an-account-balance),
+the balance adds posted charges and subtracts payments across all terms,
+including future terms, preserving reversal signs and rounding to cents.
+No transactions, a missing amount or an unknown or duplicate detail-code
+classification leaves the balance blank. A zero shows a net zero balance.
+Use Banner to verify payment history, due dates and collection eligibility
+before taking action.
+
+| Synthetic example | Expected result |
+| --- | --- |
+| Null, empty or whitespace-only code | No row |
+| Both ` rh ` and `RH`, $100 charge and $100 payment in another term | One RH row with $0.00 |
+| New code Z1, $100 charge and $125 payment | Z1 with a $25.00 credit (−$25.00) |
+| Code Z2 with no transaction history | Z2 with a blank balance |
+
+Before first use, run [`validate_hold_schema.sql`](validate_hold_schema.sql)
+and compare sample codes and balances against Banner in TEST.
+
 ## RH delinquency review
 
 `rh_delinquency.sql` returns every student whose account has
