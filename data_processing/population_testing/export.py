@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from contextlib import contextmanager
 from pathlib import Path
 
 import pandas as pd
@@ -13,6 +14,7 @@ from openpyxl.utils import (
 
 from ..shared.files import ensure_dir
 from .assignment import ADDITIONAL_ACCOUNTS
+from .annual import BUCKETS
 
 
 
@@ -221,12 +223,51 @@ def _format_worksheet(ws) -> None:
         ].width = width
 
 
+def _annual_summary(sample_size: int) -> pd.DataFrame:
+    """Use the same Excel formulas for all five groups, including empty ones."""
+    last = sample_size + 1
+    buckets = f"'Testing Sample'!$L$2:$L${last}"
+    staff = f"'Testing Sample'!$J$2:$J${last}"
+    environment = f"'Testing Sample'!$K$2:$K${last}"
+    rows = []
+    for row, (code, name) in enumerate(BUCKETS.items(), start=2):
+        rows.append({
+            "Bucket ID": code, "Worksheet": name, "Bucket Description": name,
+            "Population Count": f"=COUNTA('{name}'!$D:$D)-1",
+            "Selected for Testing": f"=COUNTIF({buckets},B{row})",
+            "Selection Rate": f"=IFERROR(E{row}/D{row},0)",
+            "Assigned Count": f'=COUNTIFS({buckets},B{row},{staff},"<>")',
+            "TEST Count": f'=COUNTIFS({buckets},B{row},{environment},"TEST")',
+            "PROD Count": f'=COUNTIFS({buckets},B{row},{environment},"PROD")',
+            "Test All": code == "B000",
+        })
+    return pd.DataFrame(rows)
+
+
+@contextmanager
+def _workbook_writer(path: Path, annual: bool):
+    """Preserve semester overwrite behavior and protect annual testing records."""
+    if not annual:
+        with pd.ExcelWriter(path, engine="openpyxl") as writer:
+            yield writer
+        return
+    with path.open("xb") as output:
+        try:
+            with pd.ExcelWriter(output, engine="openpyxl") as writer:
+                yield writer
+        except Exception:
+            output.close()
+            path.unlink(missing_ok=True)
+            raise
+
+
 def export_population_workbook(
     df: pd.DataFrame,
     *,
     validation_df: pd.DataFrame,
     output_file: Path,
     staff_names: tuple[str, ...],
+    annual: bool = False,
 ) -> Path:
     """
     Export summary, validation, bucket, sample, and
@@ -236,18 +277,19 @@ def export_population_workbook(
         output_file.parent
     )
 
-    summary_df = build_bucket_summary(
-        df
-    )
-
     sample_df = df[
         df["SELECTED_FOR_TESTING"]
     ].copy()
+    sample = _sample_output(sample_df)
+    if annual:
+        # Reconciliation reads CWIDs from column A on the first worksheet.
+        sample.insert(0, "CWID", sample.pop("CWID"))
+        sample["Bucket"] = sample_df["BUCKET_NAME"]
+        summary_df = _annual_summary(len(sample))
+    else:
+        summary_df = build_bucket_summary(df)
 
-    with pd.ExcelWriter(
-        output_file,
-        engine="openpyxl",
-    ) as writer:
+    with _workbook_writer(output_file, annual) as writer:
         summary_df.to_excel(
             writer,
             sheet_name="Summary",
@@ -260,9 +302,7 @@ def export_population_workbook(
             index=False,
         )
 
-        _sample_output(
-            sample_df
-        ).to_excel(
+        sample.to_excel(
             writer,
             sheet_name="Testing Sample",
             index=False,
@@ -315,9 +355,17 @@ def export_population_workbook(
                 index=False,
             )
 
+        if annual:
+            writer.book.move_sheet("Testing Sample", offset=-2)
         for worksheet in (
             writer.book.worksheets
         ):
+            if annual and worksheet.title != "Summary":
+                # Treat all imported and staff-provided values as literal data.
+                for row in worksheet.iter_rows():
+                    for cell in row:
+                        if cell.data_type == "f":
+                            cell.data_type = "s"
             _format_worksheet(
                 worksheet
             )

@@ -45,6 +45,8 @@ DEFAULT_OUTPUT_FILE = (
 
 DEFAULT_SAMPLE_FRACTION = 0.25
 
+ADDITIONAL_ACCOUNTS = "Additional Accounts"
+
 DEFAULT_STAFF_NAMES = (
     "Jenny",
     "Stanley",
@@ -55,7 +57,7 @@ DEFAULT_STAFF_NAMES = (
     "Sara",
     "Ashley",
     "Lacey",
-    "Additional Accounts",
+    ADDITIONAL_ACCOUNTS,
 )
 
 DEFAULT_RANDOM_SEED = int(
@@ -158,6 +160,7 @@ class PopulationTestingConfig:
     sample_fraction: float = DEFAULT_SAMPLE_FRACTION
     staff_names: tuple[str, ...] = DEFAULT_STAFF_NAMES
     random_seed: int = DEFAULT_RANDOM_SEED
+    tax_year: int | None = None
 
     def __post_init__(self) -> None:
         if not 0 <= self.sample_fraction <= 1:
@@ -170,6 +173,18 @@ class PopulationTestingConfig:
             for name in self.staff_names
             if name.strip()
         )
+
+        if self.tax_year is not None:
+            if type(self.tax_year) is not int or not 1900 <= self.tax_year <= 9998:
+                raise ValueError("Choose a four-digit calendar tax year.")
+            # The annual backup allocation is mandatory, even for a custom roster.
+            cleaned_staff = tuple(
+                name for name in cleaned_staff
+                if name.casefold() != ADDITIONAL_ACCOUNTS.casefold()
+            )
+            if not cleaned_staff or len(set(map(str.casefold, cleaned_staff))) != len(cleaned_staff):
+                raise ValueError("Enter at least one staff member and use unique names.")
+            cleaned_staff += (ADDITIONAL_ACCOUNTS,)
 
         if len(cleaned_staff) != len(set(cleaned_staff)):
             raise ValueError(

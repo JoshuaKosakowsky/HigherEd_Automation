@@ -26,12 +26,10 @@ def _clean_column_name(
     )
 
 
-def clean_population(
+def prepare_population(
     df: pd.DataFrame,
 ) -> pd.DataFrame:
-    """
-    Clean and validate the source student population.
-    """
+    """Normalize the shared Tableau export before workflow-specific validation."""
     cleaned = df.copy()
 
     cleaned.columns = [
@@ -95,18 +93,18 @@ def clean_population(
         "CWID"
     ].apply(clean_cwid)
 
-    # Graduate Online students are identified only
-    # by Primary Program beginning with X.
-    online_mask = (
-        cleaned["Primary Program"]
-        .str.upper()
-        .str.startswith(
-            "X",
-            na=False,
-        )
-    )
+    return cleaned
 
-    standard_mask = ~online_mask
+
+def graduate_online(df: pd.DataFrame) -> pd.Series:
+    """The Tableau program prefix identifies the combined online population."""
+    return df["Primary Program"].str.upper().str.startswith("X", na=False)
+
+
+def clean_population(df: pd.DataFrame) -> pd.DataFrame:
+    """Validate the fields needed for semester fee assessment."""
+    cleaned = prepare_population(df)
+    standard_mask = ~graduate_online(cleaned)
 
     # Only ordinary buckets require level and
     # residency values. Graduate Online students

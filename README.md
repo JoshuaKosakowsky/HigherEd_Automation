@@ -76,9 +76,11 @@ Python or keep a PowerShell window open.
 
 Available workflows are based on the signed-in Windows login and the shared
 GUI access policy maintained by administrators from inside the app. The name saved
-during setup is used only for the welcome message. The initial GUI integrations
-are **Student Testing Population**, the manual-download **Refund Review**, and
-the SFTP-backed **Textbook Brokers** preparation and archive workflow. Its second
+during setup is used only for the welcome message. Under **Testing**, choose
+**Student Testing Population** for semester fee assessment or **1098-T Testing
+Population** for annual staff samples. Both use the [population testing pipeline](workflows/population_testing/README.md).
+Other workflows include the manual-download **Refund Review** and the
+SFTP-backed **Textbook Brokers** preparation and archive workflow. Its second
 step requires confirmation that TSPLOAD applied successfully in Banner. File inputs accept
 a typed or pasted path, the Browse button, or a file dropped from Explorer.
 Existing command-line workflows remain available.

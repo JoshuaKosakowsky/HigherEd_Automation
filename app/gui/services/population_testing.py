@@ -20,16 +20,19 @@ def run_population_testing(context: WorkflowContext) -> WorkflowResult:
             "The output workbook must be different from the source workbook."
         )
 
+    annual = context.workflow_id == "population_testing_1098t"
     config = PopulationTestingConfig(
         input_file=input_file,
         output_file=output_file,
-        sample_fraction=float(context.parameters["sample_percent"]) / 100,
+        sample_fraction=0 if annual else float(context.parameters["sample_percent"]) / 100,
+        tax_year=context.parameters["tax_year"] if annual else None,
         staff_names=tuple(context.parameters["staff_names"]),
     )
     created_file = run_population_testing_pipeline(config, progress_reporter=context.progress)
 
     return WorkflowResult(
         success=True,
-        message="The population testing workbook was created successfully.",
+        message=("The 1098-T testing workbook is ready. Selected CWIDs are on the first sheet."
+                 if annual else "The population testing workbook was created successfully."),
         output_path=created_file,
     )

@@ -8,6 +8,7 @@ from pathlib import Path
 
 from data_processing.csmf_loans import MONTHLY_RUN, OUTSTANDING_RUN
 from data_processing.population_testing.config import (
+    ADDITIONAL_ACCOUNTS,
     DEFAULT_INPUT_FILE,
     DEFAULT_OUTPUT_FILE,
     DEFAULT_SAMPLE_FRACTION,
@@ -211,8 +212,8 @@ WORKFLOWS: tuple[WorkflowDefinition, ...] = (
         workflow_id="population_testing",
         name="Student Testing Population",
         description=(
-            "Creates testing samples, staff assignments, and TEST/PROD "
-            "assignments from the student population workbook."
+            "Fee Assessment Testing for one semester. Create samples, staff assignments "
+            "and TEST/PROD assignments from the student population workbook."
         ),
         category="Testing",
         runner=_defer_runner("population_testing", "run_population_testing"),
@@ -256,6 +257,28 @@ WORKFLOWS: tuple[WorkflowDefinition, ...] = (
                 default=DEFAULT_STAFF_NAMES,
                 help_text="Enter one unique name per line.",
             ),
+        ),
+    ),
+    WorkflowDefinition(
+        workflow_id="population_testing_1098t", name="1098-T Testing Population",
+        description="Select one record per student for the calendar year. Assign 125 TEST and "
+                    "125 PROD accounts per tester plus one backup allocation.",
+        category="Testing",
+        runner=_defer_runner("population_testing", "run_population_testing"),
+        parameters=(
+            ParameterDefinition(key="input_file", label="Annual Tableau workbook",
+                kind=ParameterKind.INPUT_FILE, file_types=(("Excel workbooks", "*.xlsx *.xlsm"),),
+                help_text="Use AR - Testing Population with Spring, Summer and Fall on the first sheet."),
+            ParameterDefinition(key="tax_year", label="Calendar tax year", kind=ParameterKind.INTEGER,
+                minimum=1900, maximum=9998, default_factory=_review_tax_year,
+                help_text="Only the latest enrollment for each CWID in this year is used."),
+            ParameterDefinition(key="staff_names", label="Staff receiving assignments",
+                kind=ParameterKind.NAME_LIST,
+                default=tuple(name for name in DEFAULT_STAFF_NAMES if name != ADDITIONAL_ACCOUNTS),
+                help_text="One tester per line. Additional Accounts is included automatically."),
+            ParameterDefinition(key="output_file", label="Save 1098-T sample as",
+                kind=ParameterKind.OUTPUT_FILE, file_types=(("Excel workbook", "*.xlsx"),),
+                default_extension=".xlsx", help_text="Choose a new .xlsx file in an approved folder."),
         ),
     ),
     WorkflowDefinition(

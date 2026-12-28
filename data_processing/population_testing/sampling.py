@@ -30,10 +30,10 @@ def select_testing_sample(
     *,
     sample_fraction: float | None,
     random_seed: int,
+    bucket_targets: dict[str, int] | None = None,
 ) -> pd.DataFrame:
     """
-    Select a reproducible proportional sample from
-    each ordinary bucket.
+    Sample ordinary buckets by fee-assessment fraction or annual target.
 
     All Graduate Online students are selected.
     """
@@ -48,7 +48,7 @@ def select_testing_sample(
         "SELECTED_FOR_TESTING",
     ] = True
 
-    if (
+    if bucket_targets is None and (
         sample_fraction is None
         or sample_fraction == 0
     ):
@@ -64,12 +64,12 @@ def select_testing_sample(
     )
 
     for bucket_id, group in grouped:
-        # Upward rounding ensures that a small,
-        # nonempty bucket receives at least one
-        # selected student.
-        sample_size = math.ceil(
-            len(group) * sample_fraction
-        )
+        if bucket_targets is not None:
+            sample_size = bucket_targets[bucket_id]
+        else:
+            # Include at least one row from each nonempty fee assessment bucket.
+            assert sample_fraction is not None
+            sample_size = math.ceil(len(group) * sample_fraction)
 
         sample_size = min(
             len(group),

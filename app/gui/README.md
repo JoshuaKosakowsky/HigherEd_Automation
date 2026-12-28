@@ -110,9 +110,16 @@ The integrated workflows are:
   under their own Windows login. Mac review can display the card but cannot
   install the task. The watcher handles the configured RDC filing and JPMLB
   CSV-to-XLSX workflows.
-- **Student Testing Population**, using its existing typed Python configuration
-  and pipeline. It does not have a run-level TEST or PROD switch: the workflow
-  creates balanced TEST/PROD assignments inside the result workbook.
+- **Testing → Student Testing Population** creates semester Fee Assessment
+  samples using the existing credit and residency groups.
+- **Testing → 1098-T Testing Population** takes the annual AR - Testing
+  Population Tableau export, calendar year, roster and a new workbook path.
+  The app adds one backup pool automatically. Both [population workflows](../../workflows/population_testing/README.md)
+  assign TEST and PROD in Excel without connecting to Banner. The annual
+  workbook can be uploaded separately to **1098-T Reconciliation**. Its first
+  sheet includes all selected CWIDs across both environments and the backup pool.
+  For a subset, use a separate CWID list. As with other assignable tools,
+  configure staff access through **Manage views & permissions**.
 - **Refund Review** is administrator-only. Choose **Drop, browse, or enter
   source file paths** for matching transaction and account-context XLSX/CSV
   exports, or **Run batched extracts from PROD Insights** to extract both inputs directly
