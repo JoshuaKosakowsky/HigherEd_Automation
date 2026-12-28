@@ -52,6 +52,7 @@ class WorkflowDetailPage(QScrollArea):
         self, parent, definition: WorkflowDefinition, executor: WorkflowExecutor,
         go_home: Callable[[], None], authorize: Callable[[], bool] | None = None,
         is_administrator: bool = False,
+        manage_learned_makers: Callable[[], None] | None = None,
     ) -> None:
         super().__init__(parent)
         self.definition = definition
@@ -89,6 +90,10 @@ class WorkflowDetailPage(QScrollArea):
         ))
         if not definition.parameters:
             form_layout.addWidget(label("No files or additional inputs are needed. Review the details before running.", "muted"))
+        if definition.workflow_id == "check_scan_review" and is_administrator and manage_learned_makers:
+            manage = button("Manage learned makers", manage_learned_makers)
+            manage.setToolTip("Review and correct shared maker suggestions without starting a scan.")
+            form_layout.addWidget(manage, 0, Qt.AlignmentFlag.AlignLeft)
         input_groups = {}
         for parameter in definition.parameters:
             if parameter.default_factory is not None:

@@ -197,7 +197,7 @@ class ScanQueue:
         if self.maker_share is not None:
             if self.maker_share.write_warning:
                 self.maker_share.publish(pairs)
-            pairs.update(self.maker_share.other_corrections())
+            pairs = self.maker_share.suggestions(pairs)
         matches = {name for scanned, name in pairs if key and key == scanned}
         default = next(iter(matches)) if len(matches) == 1 else detected
         return default, sorted({name for _, name in pairs}, key=lambda name: (name.casefold(), name))

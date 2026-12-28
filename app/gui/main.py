@@ -313,9 +313,21 @@ class AutomationApplication(QMainWindow):
             authorize=lambda: self._authorize_workflow(definition),
             is_administrator=bool(self.access_configuration and
                                   self.access_configuration.is_administrator(self.user_login)),
+            manage_learned_makers=self._manage_learned_makers,
         )
         page.busy_changed.connect(self._set_busy)
         self._show(page)
+
+    def _manage_learned_makers(self) -> None:
+        if self._busy or self.executor.is_running or self._restart_required:
+            return
+        from app.gui.pages.learned_makers import LearnedMakersDialog
+        from app.gui.services.check_scanning import MakerCorrectionStore
+
+        store = MakerCorrectionStore(self.access_config_path, self.user_login)
+        dialog = LearnedMakersDialog(self, store)
+        dialog.exec()
+        dialog.deleteLater()
 
     def show_updates(self) -> None:
         if self._busy or self.executor.is_running or self._restart_required:

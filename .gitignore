@@ -54,6 +54,7 @@ operations_calendar*.lock
 # Check maker corrections belong in the shared Bursar OneDrive folder.
 check_makers.*.json
 .check_makers.*.tmp
+.check_makers.admin.lock
 
 # Allow public examples that belong to the application. The live GUI access
 # file is a private bootstrap/Mac-review copy. The live policy is stored in the

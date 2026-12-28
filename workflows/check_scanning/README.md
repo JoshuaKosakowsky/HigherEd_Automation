@@ -120,6 +120,40 @@ the originating PC and updates its shared file. An independently approved
 correction from another check still counts. Skips, failed saves and accepting
 an unchanged suggestion do not teach new names.
 
+### Managing shared corrections
+
+Active administrators can open **Workflows → Check Scan Review → Manage
+learned makers** without starting the scanner. Search or sort by the
+normalized scanned name, the name originally learned or the current
+suggestion. **Manual entry only** identifies names offered when typing
+without a usable scanned name. The list includes corrections that have
+reached the shared folder, with identical pairs shown once.
+
+- **Edit name** changes the suggestion for that exact scanned and learned
+  name pair. For example, changing `North Shroe LLC` to `North Shore LLC`
+  corrects future suggestions for `n0rth shore llc` on every synced PC.
+- **Delete** asks for confirmation and removes that pair from automatic
+  suggestions and manual completion. Other pairs can still supply the same
+  name. **Show deleted** reveals removed entries.
+- **Restore original** reverses an edit or deletion and reinstates the
+  originally learned name. The scanned text, filed PDFs and filenames stay
+  unchanged throughout.
+
+The app checks the active administrator role when loading and saving.
+`check_makers.admin.json` beside `gui_access.json` stores each affected
+pair and its replacement, with a null replacement for a deletion. Cashier
+queues apply these decisions to both local and shared names when a review
+opens. This prevents republication from undoing an edit or deletion.
+Withdrawing the last source stops the suggestion. The decision still
+applies if the exact pair is learned again. If the decision file is damaged,
+learned suggestions pause and manual review remains available.
+
+OneDrive file permissions govern direct access outside the app. All
+cashiers need read access to the decision file. Administrators need to
+create and replace it. A local lock and a final comparison catch visible
+conflicts. Let OneDrive finish syncing and use **Reload** before editing
+from another PC, since simultaneous offline updates can conflict.
+
 ### Review controls
 
 - **Check** and **Needs Review** appear in the queue. **Could not read** indicates

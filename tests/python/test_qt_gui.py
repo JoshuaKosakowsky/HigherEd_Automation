@@ -606,6 +606,74 @@ class QtGuiTests(unittest.TestCase):
         run.assert_not_called()
         self.assertTrue(window.connections_button.isHidden())
 
+    def _open_learned_makers(self, window):
+        from app.gui.pages.learned_makers import LearnedMakersDialog
+
+        snapshot = self.policy.parent / f"check_makers.{'a' * 32}.json"
+        snapshot.write_text(json.dumps({"version": 1, "corrections": [
+            {"detected": "n0rth shore llc", "approved": "North Shroe LLC"},
+            {"detected": "example dental", "approved": "Example Dental Inc"},
+        ]}), encoding="utf-8")
+        window.show_workflow(get_workflow("check_scan_review"))
+        manage, = [button for button in window.current_page.findChildren(QPushButton)
+                   if button.text() == "Manage learned makers"]
+        opened = []
+        with patch.object(LearnedMakersDialog, "exec", lambda dialog: opened.append(dialog)):
+            manage.click()
+        dialog, = opened
+        self.assertEqual(dialog.table.rowCount(), 2)
+        return dialog
+
+    def test_check_admin_can_filter_edit_delete_and_restore_learned_makers(self):
+        dialog = self._open_learned_makers(self.open_app())
+        table = dialog.table
+
+        def matching_rows():
+            return [row for row in range(table.rowCount()) if not table.isRowHidden(row)]
+
+        dialog.search.setText("N0RTH")
+        row, = matching_rows()
+        self.assertEqual(table.item(row, 1).text(), "North Shroe LLC")
+        table.setCurrentCell(row, 1)
+        with patch.object(QInputDialog, "getText", return_value=("North Shore LLC", True)):
+            dialog.edit_button.click()
+        row, = matching_rows()
+        self.assertEqual(table.item(row, 2).text(), "North Shore LLC")
+        table.setCurrentCell(row, 1)
+        with patch.object(QMessageBox, "question", return_value=QMessageBox.StandardButton.No) as prompt:
+            dialog.delete_button.click()
+        self.assertEqual(prompt.call_args.args[-1], QMessageBox.StandardButton.No)
+        self.assertEqual(matching_rows(), [row])
+        with patch.object(QMessageBox, "question", return_value=QMessageBox.StandardButton.Yes):
+            dialog.delete_button.click()
+            self.assertEqual(matching_rows(), [])
+            dialog.show_deleted.setChecked(True)
+            row, = matching_rows()
+            table.setCurrentCell(row, 1)
+            dialog.restore_button.click()
+        dialog.show_deleted.setChecked(False)
+        row, = matching_rows()
+        self.assertEqual(table.item(row, 1).text(), "North Shroe LLC")
+        dialog.close()
+
+    def test_cashier_workflow_grant_does_not_allow_maker_management_after_demotion(self):
+        self.payload["users"]["STAFF"]["view"] = "administrator"
+        self.payload["views"]["cashier"]["workflows"] = ["check_scan_review"]
+        self.write_policy()
+        window = self.open_app("STAFF")
+        dialog = self._open_learned_makers(window)
+        dialog.table.setCurrentCell(0, 1)
+        self.payload["users"]["STAFF"]["view"] = "cashier"
+        self.write_policy()
+        with patch.object(QMessageBox, "question", return_value=QMessageBox.StandardButton.Yes):
+            dialog.delete_button.click()
+        self.assertTrue(dialog.error.text())
+        dialog.close()
+        window.show_workflow(get_workflow("check_scan_review"))
+        self.assertIsInstance(window.current_page, WorkflowDetailPage)
+        self.assertFalse(any(button.text() == "Manage learned makers"
+                             for button in window.current_page.findChildren(QPushButton)))
+
     def test_revocation_is_checked_before_opening_workflow(self):
         window = self.open_app()
         self.payload["users"]["OWNER"]["active"] = False

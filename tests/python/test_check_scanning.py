@@ -20,6 +20,7 @@ from shared.mines_paths import (
     get_cashnet_copies_directory, get_controller_documents_directory, get_papercut_scan_directory,
     get_shared_gui_access_path,
 )
+from app.gui.services.check_scanning import MakerAdminError, MakerCorrectionStore
 from app.gui.services.process import python_module_launch
 from workflows.check_scanning.detection import Box, Line, Mark, inspect_page
 from workflows.check_scanning.documents import inspect_pdf, page_count, page_pixels, redact_pdf
@@ -489,6 +490,134 @@ class CheckScanTests(unittest.TestCase):
         self.assertEqual(reopened.maker_suggestions(scanned), (approved, [approved]))
         self.assertTrue(reopened.maker_share.warning)
         self.assertEqual(writer.maker_share.path.read_bytes(), b'{"version":2}')
+
+    def _maker_admin_queue(self):
+        access = get_shared_gui_access_path()
+        access.parent.mkdir(parents=True)
+        access.write_text(json.dumps({
+            "schemaVersion": 3, "metadata": {"ownerLogin": "owner"},
+            "views": {"administrator": {"workflows": ["*"]}, "cashier": {"workflows": ["check_scan_review"]}},
+            "users": {
+                "owner": {"displayName": "Owner", "jobTitle": "Manager", "view": "administrator"},
+                "admin": {"displayName": "Admin", "jobTitle": "Manager", "view": "administrator"},
+                "staff": {"displayName": "Staff", "jobTitle": "Cashier", "view": "cashier"},
+            },
+        }), encoding="utf-8")
+        self.queue = ScanQueue(self.inbox, self.queue.database, maker_directory=access.parent)
+        return MakerCorrectionStore(access, "admin")
+
+    def test_admin_maker_edits_deletions_and_restores_apply_to_local_and_peer_queues(self):
+        store = self._maker_admin_queue()
+        access = get_shared_gui_access_path()
+        policy = access.read_bytes()
+        peer = ScanQueue(self.inbox, self.root / "peer.db", maker_directory=access.parent)
+        scanned, wrong, correct = "N0rth Shore, L.L.C.", "North Shroe LLC", "North Shore LLC"
+        first, second = self._maker_records(scanned, scanned)
+        saved = self.queue.file(first, decode_finding(first).marks, wrong, "001")
+        pair = ("n0rth shore llc", wrong)
+        self.assertEqual(store.load(), {pair: wrong})
+        snapshot = self.queue.maker_share.path.read_bytes()
+        store.save(pair, wrong, correct)
+        self.assertEqual(store.load(), {pair: correct})
+        for queue in (self.queue, peer):
+            self.assertEqual(queue.maker_suggestions(scanned), (correct, [correct]))
+
+        store.save(pair, correct, None)
+        self.assertEqual(store.load(), {pair: None})
+        self.assertEqual(self.queue.maker_share.path.read_bytes(), snapshot)
+        # A cashier approving the same mistake again republishes the original pair.
+        self.queue.maker_share.path.unlink()
+        self.queue.file(second, decode_finding(second).marks, wrong, "002")
+        self.assertEqual(self.queue.maker_share.path.read_bytes(), snapshot)
+        for queue in (self.queue, peer):
+            self.assertEqual(queue.maker_suggestions(scanned), (scanned, []))
+
+        store.save(pair, None, wrong)
+        for queue in (self.queue, peer):
+            self.assertEqual(queue.maker_suggestions(scanned), (wrong, [wrong]))
+        self.assertTrue(saved.output.is_file())
+        self.assertEqual(access.read_bytes(), policy)
+
+    def test_admin_maker_changes_target_one_pair_and_preserve_manual_completion(self):
+        store = self._maker_admin_queue()
+        scanned, north, south = "Examp1e Services LLC", "Example North LLC", "Example South LLC"
+        first, second, blank = self._maker_records(scanned, scanned, "")
+        for number, row, name in (("001", first, north), ("002", second, south), ("003", blank, north)):
+            self.queue.file(row, decode_finding(row).marks, name, number)
+        self.assertEqual(self.queue.maker_suggestions(scanned), (scanned, [north, south]))
+        store.save(("examp1e services llc", north), north, None)
+        self.assertEqual(self.queue.maker_suggestions(scanned), (south, [north, south]))
+        store.save(("", north), north, "Example East LLC")
+        self.assertEqual(self.queue.maker_suggestions(""), ("", ["Example East LLC", south]))
+
+    def test_admin_maker_store_rejects_stale_invalid_and_unauthorized_changes(self):
+        store = self._maker_admin_queue()
+        access = get_shared_gui_access_path()
+        first, = self._maker_records("Examp1e Services LLC")
+        self.queue.file(first, decode_finding(first).marks, "Example LLC", "001")
+        pair, = store.load()
+        corrected = "Example Services LLC"
+        store.save(pair, pair[1], corrected)
+        with self.assertRaises(MakerAdminError):
+            store.save(pair, pair[1], None)
+        for invalid in ("", "Example 44000123456", "Bad/Name"):
+            with self.subTest(invalid=invalid), self.assertRaises(MakerAdminError):
+                store.save(pair, corrected, invalid)
+        with patch("os.replace", side_effect=PermissionError), self.assertRaises(MakerAdminError):
+            store.save(pair, corrected, None)
+        self.assertEqual(store.load(), {pair: corrected})
+
+        policy = json.loads(access.read_bytes())
+        policy["users"]["admin"]["active"] = False
+        access.write_text(json.dumps(policy), encoding="utf-8")
+        for denied in (store, MakerCorrectionStore(access, "staff")):
+            with self.assertRaises(MakerAdminError):
+                denied.load()
+            with self.assertRaises(MakerAdminError):
+                denied.save(pair, corrected, None)
+        self.assertEqual(MakerCorrectionStore(access, "owner").load(), {pair: corrected})
+
+    def test_admin_maker_save_respects_another_writer_and_withdrawn_sources(self):
+        store = self._maker_admin_queue()
+        folder = get_shared_gui_access_path().parent
+        first, = self._maker_records("Examp1e Services LLC")
+        self.queue.file(first, decode_finding(first).marks, "Example LLC", "001")
+        pair, = store.load()
+        lock = folder / ".check_makers.admin.lock"
+        lock.touch()
+        with self.assertRaises(MakerAdminError):
+            store.save(pair, pair[1], None)
+        self.assertTrue(lock.exists())
+        lock.unlink()
+        store.save(pair, pair[1], "Example Services LLC")
+
+        # The last source disappears while another administrator is editing.
+        filed, = self.queue.records(True)
+        self.queue.correct_filing(filed, self.queue.filed_copies(filed["digest"]), lambda _: True)
+        self.assertEqual(store.load(), {})
+        self.assertEqual(self.queue.maker_suggestions("Examp1e Services LLC"), ("Examp1e Services LLC", []))
+        previous = (folder / "check_makers.admin.json").read_bytes()
+        with self.assertRaises(MakerAdminError):
+            store.save(pair, "Example Services LLC", None)
+        self.assertEqual((folder / "check_makers.admin.json").read_bytes(), previous)
+        self.assertFalse(lock.exists())
+        self.assertFalse(list(folder.glob(".check_makers.*.tmp")))
+
+    def test_unreadable_admin_maker_decisions_suppress_suggestions_without_overwriting(self):
+        store = self._maker_admin_queue()
+        scanned = "Examp1e Services LLC"
+        first, = self._maker_records(scanned)
+        self.queue.file(first, decode_finding(first).marks, "Example LLC", "001")
+        pair, = store.load()
+        decisions = get_shared_gui_access_path().with_name("check_makers.admin.json")
+        decisions.write_bytes(b"{")
+        self.assertEqual(self.queue.maker_suggestions(scanned), (scanned, []))
+        self.assertTrue(self.queue.maker_share.warning)
+        with self.assertRaises(MakerAdminError):
+            store.load()
+        with self.assertRaises(MakerAdminError):
+            store.save(pair, pair[1], None)
+        self.assertEqual(decisions.read_bytes(), b"{")
 
     def test_legacy_checks_refresh_fields_once_without_changing_filing_or_marks(self):
         for i, name in enumerate(("current.pdf", "filed.pdf", "unrelated.pdf")):

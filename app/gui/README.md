@@ -96,8 +96,10 @@ The integrated workflows are:
   Cashiers review check and backup pages, adjust redactions and confirm the
   issuer, check number and OneDrive destination before saving. Copies go to
   the current CASHNet fiscal-year folder or, when the Controller library is
-  absent, to PaperCut's Redacted folder. See the
-  [workflow guide](../../workflows/check_scanning/README.md).
+  absent, to PaperCut's Redacted folder. Administrators can open **Manage
+  learned makers** on this workflow page to review, edit, delete or restore
+  [shared maker corrections](../../workflows/check_scanning/README.md#managing-shared-corrections)
+  without launching the scan queue.
 - **Set Up Report Watcher** (`setup_report_watcher`), calling the existing
   `setup/setup_report_filing_watcher.ps1` installer on Windows. It installs or
   updates the scheduled task for the signed-in employee, requests an immediate
