@@ -89,9 +89,25 @@ It starts the watcher at sign-in, keeps the PowerShell window hidden, prevents
 overlapping instances, and restarts the watcher after an unexpected failure.
 
 Run `setup-report-watcher` again after moving the repository or changing the
-PowerShell installation. Changes to report configuration do not require a new
-scheduled task. Apply them by signing out and back in or by rerunning
-`setup-report-watcher`, which restarts the watcher immediately.
+PowerShell installation. After updating the watcher code or configuration,
+sign out of Windows and back in or run **Set Up Report Watcher** again under
+each affected Windows login. Finish any open confirmation before restarting.
+
+## Download detection and recovery
+
+The watcher checks created and renamed files immediately. At startup, after
+a watcher error, and every 30 seconds it also scans the same Downloads folder
+for matching reports modified within the last seven days. This recovers missed
+notifications and downloads completed in place. The settings are
+`RecoveryScanIntervalSeconds` and `ExistingFileLookbackDays` in
+`config/report_filing.psd1`.
+
+Each candidate must be nonempty, allow an exclusive read, and keep the same
+size and write time for three one-second checks. A locked CSV can wait while
+an RDC PDF becomes ready. After 120 seconds, locked or empty files are checked
+at the recovery interval until available or removed. Once readable, a file
+must still pass the stability checks. The watcher shows one dialog at a time.
+While a dialog is open, further checks wait until it closes.
 
 ## Safety behavior
 
@@ -106,7 +122,12 @@ scheduled task. Apply them by signing out and back in or by rerunning
   move. JPMLB workbooks are created under a temporary name, reopened and checked,
   and then assigned the final name. Only then is the Downloads copy removed.
 - Cancel leaves the file in Downloads and suppresses that exact unchanged file.
-  A modified or newly downloaded file with the same name is considered new.
+  This decision survives a restart. A change in size, write time or content
+  makes the file eligible again.
+- An invalid PDF, failed filing or leftover source copy does not trigger
+  repeated dialogs on every scan. Correct the source or restart the watcher
+  after resolving the error to retry an unchanged file. Check the destination
+  first if a verified copy already exists.
 
 Local settings, cancellation state, and logs are stored under:
 
@@ -114,22 +135,25 @@ Local settings, cancellation state, and logs are stored under:
 %LOCALAPPDATA%\HigherEdAutomation
 ```
 
-## If an RDC download does not open a confirmation
+## If a download does not open a confirmation
 
-RDC and JPMLB use the same watcher. If JPMLB still prompts, check the RDC
-download before reinstalling the watcher:
+RDC and JPMLB use the same watcher. Check the affected download before
+reinstalling the watcher.
 
-- The PDF must be in the folder shown by the latest `Watcher started for:`
+- The report must be in the folder shown by the latest `Watcher started for:`
   log entry. The watcher uses the Windows Downloads known folder; the browser
   can be configured to save elsewhere. Subfolders are not watched.
-- The complete filename must match
-  `Submission_Confirmation_MM_DD_YYYY_HH_MM_SS.pdf`. Browser duplicates such as
-  `... (1).pdf` and other bank-provided names are ignored.
+- Check the complete filename including its extension against the examples
+  above. JPMLB starts with a CSV. The XLSX is created after confirmation.
+  Browser duplicates such as `... (1).pdf` and `... (1).csv` are ignored.
 - A previously cancelled, unchanged file will not prompt again. Restarting
   the watcher preserves that cancellation state.
-- The log can show a file-readiness failure, invalid PDF signature, or an
-  error while preparing the confirmation. On restart, the initial catch-up
-  scan considers only files modified within the last seven days by default.
+- Look for `Recovery scans enabled` after the latest startup. `Detected via`
+  identifies the event or scan that discovered the file. If the log says
+  `did not become ready`, close any application holding the download open.
+  Allow a recovery interval plus stability checks. Look for `Ready after retry`
+  and `Opening confirmation`. An unchanged cancellation or invalid PDF is
+  logged separately. Empty scans do not generate log entries.
 
 Read the log under the affected employee's Windows account:
 

@@ -75,6 +75,14 @@ function Get-ReportFilingConfiguration {
         throw "Report-filing configuration is missing Watcher settings."
     }
 
+    # Older configuration files predate periodic recovery.
+    if (-not $configuration.Watcher.ContainsKey("RecoveryScanIntervalSeconds")) {
+        $configuration.Watcher.RecoveryScanIntervalSeconds = 30
+    }
+    if ([int]$configuration.Watcher.RecoveryScanIntervalSeconds -lt 1) {
+        throw "RecoveryScanIntervalSeconds must be positive."
+    }
+
     if ($null -eq $configuration.Destination) {
         throw "Report-filing configuration is missing Destination settings."
     }
@@ -333,62 +341,62 @@ function Get-ReportDestinationProposal {
 }
 
 
-function Wait-ReportFileReady {
-    [CmdletBinding()]
+function Get-ReadyReportFile {
     param(
-        [Parameter(Mandatory)]
-        [string]$Path,
-
-        [Parameter(Mandatory)]
-        [hashtable]$WatcherConfiguration
+        [hashtable]$Check,
+        [hashtable]$WatcherConfiguration,
+        [datetime]$Now
     )
 
-    $deadline = (Get-Date).AddSeconds(
-        [int]$WatcherConfiguration.StableTimeoutSeconds
-    )
-    $requiredChecks = [int]$WatcherConfiguration.RequiredStableChecks
-    $stableChecks = 0
-    $previousLength = -1L
-
-    while ((Get-Date) -lt $deadline) {
-        if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) {
-            return $null
-        }
-
-        try {
-            $file = Get-Item -LiteralPath $Path -ErrorAction Stop
-            $stream = [System.IO.File]::Open(
-                $file.FullName,
-                [System.IO.FileMode]::Open,
-                [System.IO.FileAccess]::Read,
-                [System.IO.FileShare]::None
-            )
-            $stream.Close()
-            $stream.Dispose()
-
-            if ($file.Length -gt 0 -and $file.Length -eq $previousLength) {
-                $stableChecks++
-            }
-            else {
-                $stableChecks = 0
-            }
-
-            $previousLength = $file.Length
-
-            if ($stableChecks -ge $requiredChecks) {
-                return Get-Item -LiteralPath $Path
-            }
-        }
-        catch {
-            $stableChecks = 0
-        }
-
-        Start-Sleep -Seconds (
-            [int]$WatcherConfiguration.StableCheckIntervalSeconds
+    # Take one sample per interval. A locked CSV must never stop RDC checks.
+    $Check.NextCheck = $Now.AddSeconds([int]$WatcherConfiguration.StableCheckIntervalSeconds)
+    $file = $null
+    try {
+        $stream = [System.IO.File]::Open(
+            $Check.Path,
+            [System.IO.FileMode]::Open,
+            [System.IO.FileAccess]::Read,
+            [System.IO.FileShare]::None
         )
+        try {
+            $file = Get-Item -LiteralPath $Check.Path -ErrorAction Stop
+        }
+        finally {
+            $stream.Dispose()
+        }
+    }
+    catch [System.IO.IOException], [System.UnauthorizedAccessException] {
+        $reason = "locked or unreadable"
     }
 
-    return $null
+    if ($null -eq $file -or $file.Length -eq 0) {
+        if ($null -ne $file) { $reason = "empty" }
+        $Check.StableChecks = 0
+        $Check.Length = -1L
+        if ($Now -ge $Check.Deadline) {
+            $Check.NextCheck = $Now.AddSeconds([int]$WatcherConfiguration.RecoveryScanIntervalSeconds)
+        }
+    }
+    elseif ($file.Length -eq $Check.Length -and $file.LastWriteTimeUtc -eq $Check.LastWriteTimeUtc) {
+        $Check.StableChecks++
+        if ($Check.StableChecks -ge [int]$WatcherConfiguration.RequiredStableChecks) {
+            return $file
+        }
+        $reason = "waiting for stable size and write time"
+    }
+    else {
+        $Check.StableChecks = 0
+        $Check.Length = $file.Length
+        $Check.LastWriteTimeUtc = $file.LastWriteTimeUtc
+        $reason = "still changing"
+    }
+
+    if (-not $Check.TimedOut -and $Now -ge $Check.Deadline) {
+        Write-ReportFilingLog -Level "WARNING" -Message (
+            "Matching file did not become ready ($reason). Queued for retry: $($Check.Name)"
+        )
+        $Check.TimedOut = $true
+    }
 }
 
 
@@ -432,7 +440,7 @@ function Get-ReportFileFingerprint {
         Path             = $File.FullName
         Length           = $File.Length
         LastWriteTimeUtc = $File.LastWriteTimeUtc.ToString("o")
-        Sha256           = (Get-FileHash -LiteralPath $File.FullName -Algorithm SHA256).Hash
+        Sha256           = (Get-FileHash -LiteralPath $File.FullName -Algorithm SHA256 -ErrorAction Stop).Hash
     }
 }
 
@@ -469,6 +477,23 @@ function Read-ReportFilingState {
 }
 
 
+function Test-ReportFingerprintMatch {
+    param($Previous, $Fingerprint)
+
+    # ConvertFrom-Json can deserialize an ISO timestamp as a DateTime.
+    $lastWrite = $Previous.LastWriteTimeUtc
+    if ($lastWrite -is [datetime]) {
+        $lastWrite = $lastWrite.ToUniversalTime().ToString("o")
+    }
+    return (
+        [string]$Previous.Path -eq $Fingerprint.Path -and
+        [long]$Previous.Length -eq $Fingerprint.Length -and
+        $lastWrite -eq $Fingerprint.LastWriteTimeUtc -and
+        [string]$Previous.Sha256 -eq $Fingerprint.Sha256
+    )
+}
+
+
 function Test-ReportFingerprintIgnored {
     [CmdletBinding()]
     param(
@@ -479,12 +504,7 @@ function Test-ReportFingerprintIgnored {
     $state = Read-ReportFilingState
 
     foreach ($ignored in @($state.Ignored)) {
-        if (
-            [string]$ignored.Path -eq $Fingerprint.Path -and
-            [long]$ignored.Length -eq $Fingerprint.Length -and
-            [string]$ignored.LastWriteTimeUtc -eq $Fingerprint.LastWriteTimeUtc -and
-            [string]$ignored.Sha256 -eq $Fingerprint.Sha256
-        ) {
+        if (Test-ReportFingerprintMatch $ignored $Fingerprint) {
             return $true
         }
     }
@@ -1018,11 +1038,7 @@ Run setup.ps1 from the repository root, then reinstall the report watcher.
 
         $currentSource = Get-Item -LiteralPath $SourceFile.FullName -ErrorAction Stop
         $currentFingerprint = Get-ReportFileFingerprint -File $currentSource
-        if (
-            $currentFingerprint.Length -ne $sourceFingerprint.Length -or
-            $currentFingerprint.LastWriteTimeUtc -ne $sourceFingerprint.LastWriteTimeUtc -or
-            $currentFingerprint.Sha256 -ne $sourceFingerprint.Sha256
-        ) {
+        if (-not (Test-ReportFingerprintMatch $sourceFingerprint $currentFingerprint)) {
             throw (
                 "The Downloads CSV changed while the workbook was being created. " +
                 "It was left in place."
@@ -1078,6 +1094,35 @@ function Invoke-ReportFilingCandidate {
         [psobject]$UserSettings
     )
 
+    # Preserve synchronous use for callers processing a single download.
+    $queue = New-ReportFilingQueue
+    $Path = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Path)
+    Add-ReportFilingCandidate -Path $Path -Configuration $Configuration -Queue $queue -Source "Manual"
+    while ($queue.Pending.Count -gt 0) {
+        Invoke-PendingReportChecks -Queue $queue -Configuration $Configuration -UserSettings $UserSettings
+        if ($queue.Pending.Count -gt 0) {
+            if ($queue.Pending[$Path].TimedOut) { return }
+            Start-Sleep -Seconds ([int]$Configuration.Watcher.StableCheckIntervalSeconds)
+        }
+    }
+}
+
+
+function New-ReportFilingQueue {
+    # Only explicit cancellations persist across watcher sessions.
+    return @{ Pending = [ordered]@{}; Handled = @{} }
+}
+
+
+function Add-ReportFilingCandidate {
+    param(
+        [string]$Path,
+        [hashtable]$Configuration,
+        [hashtable]$Queue,
+        [string]$Source
+    )
+
+    if ($Queue.Pending.Contains($Path)) { return }
     if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) {
         return
     }
@@ -1109,17 +1154,90 @@ function Invoke-ReportFilingCandidate {
         return
     }
 
-    $readyFile = Wait-ReportFileReady `
-        -Path $Path `
-        -WatcherConfiguration $Configuration.Watcher
-
-    if ($null -eq $readyFile) {
-        Write-ReportFilingLog `
-            -Level "WARNING" `
-            -Message "Matching file did not become ready and was left in place: $Path"
-        return
+    # Avoid re-acquiring exclusive locks or re-opening prompts on every scan.
+    if ($Queue.Handled.ContainsKey($Path)) {
+        $file = Get-Item -LiteralPath $Path -ErrorAction Stop
+        $previous = $Queue.Handled[$Path]
+        if ($file.Length -eq $previous.Length -and
+            $file.LastWriteTimeUtc.ToString("o") -eq $previous.LastWriteTimeUtc) {
+            $current = Get-ReportFileFingerprint -File $file
+            if (Test-ReportFingerprintMatch $previous $current) { return }
+        }
     }
 
+    $now = [datetime]::UtcNow
+    $Queue.Pending[$Path] = @{
+        Path             = $Path
+        Name             = $candidateName
+        Report           = $report
+        NextCheck        = $now
+        Deadline         = $now.AddSeconds([int]$Configuration.Watcher.StableTimeoutSeconds)
+        StableChecks     = 0
+        Length           = -1L
+        LastWriteTimeUtc = $null
+        TimedOut         = $false
+    }
+    Write-ReportFilingLog "Detected via $Source - $candidateName"
+}
+
+
+function Invoke-PendingReportChecks {
+    param(
+        [hashtable]$Queue,
+        [hashtable]$Configuration,
+        [psobject]$UserSettings,
+        [datetime]$Now
+    )
+
+    foreach ($path in @($Queue.Pending.Keys)) {
+        # An earlier file's confirmation may have stayed open for some time.
+        if (-not $PSBoundParameters.ContainsKey("Now")) { $Now = [datetime]::UtcNow }
+        $check = $Queue.Pending[$path]
+        if ($Now -lt $check.NextCheck) { continue }
+
+        try {
+            if (-not (Test-Path -LiteralPath $path -PathType Leaf)) {
+                $Queue.Pending.Remove($path)
+                continue
+            }
+            $readyFile = Get-ReadyReportFile -Check $check -WatcherConfiguration $Configuration.Watcher -Now $Now
+            if ($null -eq $readyFile) { continue }
+
+            $fingerprint = Get-ReportFileFingerprint -File $readyFile
+            $Queue.Pending.Remove($path)
+            if ($Queue.Handled.ContainsKey($path) -and
+                (Test-ReportFingerprintMatch $Queue.Handled[$path] $fingerprint)) {
+                continue
+            }
+            if ($check.TimedOut) {
+                Write-ReportFilingLog "Ready after retry - $($check.Name)"
+            }
+            Invoke-ReadyReportFilingCandidate -ReadyFile $readyFile -Report $check.Report `
+                -Fingerprint $fingerprint -Configuration $Configuration -UserSettings $UserSettings `
+                -Queue $Queue
+        }
+        catch {
+            $Queue.Pending.Remove($path)
+            Write-ReportFilingLog -Level "ERROR" -Message (
+                "Candidate processing failed for $($check.Name): $($_.Exception.Message)"
+            )
+        }
+    }
+}
+
+
+function Invoke-ReadyReportFilingCandidate {
+    param(
+        [System.IO.FileInfo]$ReadyFile,
+        [hashtable]$Report,
+        [psobject]$Fingerprint,
+        [hashtable]$Configuration,
+        [psobject]$UserSettings,
+        [hashtable]$Queue
+    )
+
+    $path = $ReadyFile.FullName
+    $candidateName = $ReadyFile.Name
     if (
         [string]$report.Operation -eq "MovePdf" -and
         -not (Test-PdfFileSignature -Path $readyFile.FullName)
@@ -1127,6 +1245,7 @@ function Invoke-ReportFilingCandidate {
         Write-ReportFilingLog `
             -Level "ERROR" `
             -Message "Matching file did not contain a PDF signature: $Path"
+        $Queue.Handled[$path] = $fingerprint
         Show-ReportFilingMessage `
             -Title "Downloaded File Is Not a Valid PDF" `
             -Icon "Error" `
@@ -1140,12 +1259,13 @@ The file was left in Downloads. Download the report again or ask your supervisor
         return
     }
 
-    $fingerprint = Get-ReportFileFingerprint -File $readyFile
-
     if (Test-ReportFingerprintIgnored -Fingerprint $fingerprint) {
+        $Queue.Handled[$path] = $fingerprint
+        Write-ReportFilingLog "Skipped unchanged cancellation - $candidateName"
         return
     }
 
+    Write-ReportFilingLog "Opening confirmation - $candidateName"
     $selection = Show-ReportFilingConfirmation `
         -File $readyFile `
         -Report $report `
@@ -1153,6 +1273,8 @@ The file was left in Downloads. Download the report again or ask your supervisor
         -UserSettings $UserSettings `
         -ReportDate (Get-ReportSourceDate -FileName $candidateName -Report $report)
 
+    # Also suppress repeated dialogs if processing fails or the source remains.
+    $Queue.Handled[$path] = $fingerprint
     if ($selection.Action -ne "Confirm") {
         Add-IgnoredReportFingerprint -Fingerprint $fingerprint
         Write-ReportFilingLog "User cancelled; unchanged file will not prompt again: $Path"
@@ -1162,11 +1284,8 @@ The file was left in Downloads. Download the report again or ask your supervisor
     $currentFile = Get-Item -LiteralPath $readyFile.FullName -ErrorAction Stop
     $currentFingerprint = Get-ReportFileFingerprint -File $currentFile
 
-    if (
-        $currentFingerprint.Length -ne $fingerprint.Length -or
-        $currentFingerprint.LastWriteTimeUtc -ne $fingerprint.LastWriteTimeUtc -or
-        $currentFingerprint.Sha256 -ne $fingerprint.Sha256
-    ) {
+    if (-not (Test-ReportFingerprintMatch $fingerprint $currentFingerprint)) {
+        Write-ReportFilingLog -Level "WARNING" -Message "File changed during confirmation - $candidateName"
         Show-ReportFilingMessage `
             -Title "File Changed Before It Could Be Moved" `
             -Icon "Warning" `
@@ -1207,6 +1326,7 @@ The file was left in Downloads. Download the report again or ask your supervisor
     Write-ReportFilingLog "Report processed successfully: $($moveResult.DestinationPath)"
 
     if ($moveResult.SourceRemoved) {
+        $Queue.Handled.Remove($path)
         $successTitle = if ([string]$report.Operation -eq "TransformJpmlb") {
             "JPMLB Workbook Created"
         }
@@ -1250,45 +1370,39 @@ Windows could not remove the original Downloads copy. Ask your supervisor to rev
 
 
 function Invoke-ExistingReportFilingCandidates {
-    [CmdletBinding()]
     param(
-        [Parameter(Mandatory)]
         [string]$DownloadsDirectory,
-
-        [Parameter(Mandatory)]
         [hashtable]$Configuration,
-
-        [Parameter(Mandatory)]
-        [psobject]$UserSettings
+        [hashtable]$Queue,
+        [string]$Source
     )
 
     $minimumWriteTime = (Get-Date).AddDays(
         -[int]$Configuration.Watcher.ExistingFileLookbackDays
     )
     $seenPaths = @{}
-
     foreach ($report in @($Configuration.Reports)) {
-        $files = Get-ChildItem `
-            -LiteralPath $DownloadsDirectory `
-            -File `
-            -Filter ([string]$report.SourceFilePattern) `
-            -ErrorAction SilentlyContinue
+        $files = Get-ChildItem -LiteralPath $DownloadsDirectory -File `
+            -Filter ([string]$report.SourceFilePattern) -ErrorAction Stop
 
-        foreach ($file in @($files)) {
-            if ($file.LastWriteTime -lt $minimumWriteTime) {
-                continue
-            }
-
-            if ($seenPaths.ContainsKey($file.FullName)) {
-                continue
-            }
+        foreach ($file in $files) {
+            if ($file.LastWriteTime -lt $minimumWriteTime) { continue }
 
             $seenPaths[$file.FullName] = $true
-            Invoke-ReportFilingCandidate `
-                -Path $file.FullName `
-                -Configuration $Configuration `
-                -UserSettings $UserSettings
+            try {
+                Add-ReportFilingCandidate -Path $file.FullName -Configuration $Configuration `
+                    -Queue $Queue -Source $Source
+            }
+            catch {
+                Write-ReportFilingLog -Level "WARNING" -Message (
+                    "Could not check $($file.Name) during $Source. Will retry on the next scan."
+                )
+            }
         }
+    }
+
+    foreach ($path in @($Queue.Handled.Keys)) {
+        if (-not $seenPaths.ContainsKey($path)) { $Queue.Handled.Remove($path) }
     }
 }
 
@@ -1360,37 +1474,40 @@ function Start-ReportFilingWatcher {
 
         $watcher.EnableRaisingEvents = $true
 
-        Invoke-ExistingReportFilingCandidates `
-            -DownloadsDirectory $DownloadsDirectory `
-            -Configuration $configuration `
-            -UserSettings $userSettings
+        $queue = New-ReportFilingQueue
+        $scanInterval = [int]$configuration.Watcher.RecoveryScanIntervalSeconds
+        $nextScan = [datetime]::MinValue
+        $scanSource = "startup scan"
+        Write-ReportFilingLog "Recovery scans enabled every $scanInterval seconds."
 
         while ($true) {
-            $event = Wait-Event -Timeout 5
-
-            if ($null -eq $event) {
-                continue
+            # Check the deadline even during continuous file-system activity.
+            if ([datetime]::UtcNow -ge $nextScan) {
+                try {
+                    Invoke-ExistingReportFilingCandidates -DownloadsDirectory $DownloadsDirectory `
+                        -Configuration $configuration -Queue $queue -Source $scanSource
+                }
+                catch {
+                    Write-ReportFilingLog -Level "ERROR" -Message "Downloads scan failed: $($_.Exception.Message)"
+                }
+                $nextScan = [datetime]::UtcNow.AddSeconds($scanInterval)
+                $scanSource = "recovery scan"
             }
 
-            if (-not $event.SourceIdentifier.StartsWith($eventPrefix)) {
-                continue
-            }
+            Invoke-PendingReportChecks -Queue $queue -Configuration $configuration -UserSettings $userSettings
+            $event = Wait-Event -Timeout 1
+            if ($null -eq $event) { continue }
+            if (-not $event.SourceIdentifier.StartsWith($eventPrefix)) { continue }
 
             try {
                 if ($event.SourceIdentifier -eq "$eventPrefix.Error") {
-                    Write-ReportFilingLog `
-                        -Level "WARNING" `
-                        -Message "Watcher reported an error; running a catch-up scan."
-                    Invoke-ExistingReportFilingCandidates `
-                        -DownloadsDirectory $DownloadsDirectory `
-                        -Configuration $configuration `
-                        -UserSettings $userSettings
+                    Write-ReportFilingLog -Level "WARNING" -Message "Watcher error. Running a catch-up scan."
+                    $nextScan = [datetime]::MinValue
+                    $scanSource = "watcher error scan"
                 }
                 else {
-                    Invoke-ReportFilingCandidate `
-                        -Path ([string]$event.SourceEventArgs.FullPath) `
-                        -Configuration $configuration `
-                        -UserSettings $userSettings
+                    Add-ReportFilingCandidate -Path ([string]$event.SourceEventArgs.FullPath) `
+                        -Configuration $configuration -Queue $queue -Source $event.SourceEventArgs.ChangeType
                 }
             }
             catch {

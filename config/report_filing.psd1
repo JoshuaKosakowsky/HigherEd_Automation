@@ -3,6 +3,7 @@
 
     Watcher = @{
         ExistingFileLookbackDays    = 7
+        RecoveryScanIntervalSeconds = 30
         StableCheckIntervalSeconds  = 1
         RequiredStableChecks        = 3
         StableTimeoutSeconds        = 120
