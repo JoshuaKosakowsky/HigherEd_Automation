@@ -7,12 +7,12 @@ from .assignment import (
     assign_testing_staff,
 )
 from .buckets import assign_population_buckets
-from .annual import PER_ENVIRONMENT, annual_population, annual_targets, validate_annual
+from .annual import annual_population
 from .clean import clean_population
 from .config import PopulationTestingConfig
 from .export import export_population_workbook
 from .ingest import read_population_workbook
-from .sampling import select_testing_sample
+from .sampling import plan_sample, select_testing_sample
 from .validate import validate_population_results
 
 
@@ -43,7 +43,6 @@ def run_population_testing_pipeline(
     )
 
     stage(1)
-    targets = None
     if year is None:
         clean_df = clean_population(raw_df)
         stage(2)
@@ -51,14 +50,13 @@ def run_population_testing_pipeline(
     else:
         bucketed_df = annual_population(raw_df, year)
         stage(2)
-        targets = annual_targets(bucketed_df, len(config.staff_names))
 
     stage(3)
+    plan = plan_sample(bucketed_df, config)
     sampled_df = select_testing_sample(
         bucketed_df,
-        sample_fraction=config.sample_fraction,
         random_seed=config.random_seed,
-        bucket_targets=targets,
+        bucket_targets=plan.targets,
     )
 
     stage(4)
@@ -66,7 +64,6 @@ def run_population_testing_pipeline(
         sampled_df,
         staff_names=config.staff_names,
         random_seed=config.random_seed,
-        backup_limit=2 * PER_ENVIRONMENT if year is not None else None,
     )
 
     stage(5)
@@ -74,18 +71,10 @@ def run_population_testing_pipeline(
         assigned_df,
         staff_names=config.staff_names,
         random_seed=config.random_seed,
-        backup_test_only=year is None,
     )
 
     stage(6)
-    if year is not None and targets is not None:
-        validation_df = validate_annual(environment_df, targets, config.staff_names, year)
-    else:
-        validation_df = validate_population_results(
-            environment_df,
-            sample_fraction=config.sample_fraction,
-            staff_names=config.staff_names,
-        )
+    validation_df = validate_population_results(environment_df, config=config, plan=plan)
 
     stage(7)
     return export_population_workbook(

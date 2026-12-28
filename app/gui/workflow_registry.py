@@ -8,7 +8,6 @@ from pathlib import Path
 
 from data_processing.csmf_loans import MONTHLY_RUN, OUTSTANDING_RUN
 from data_processing.population_testing.config import (
-    ADDITIONAL_ACCOUNTS,
     DEFAULT_INPUT_FILE,
     DEFAULT_OUTPUT_FILE,
     DEFAULT_SAMPLE_FRACTION,
@@ -16,7 +15,7 @@ from data_processing.population_testing.config import (
 )
 
 from app.gui.models import (
-    ParameterDefinition, ParameterKind, WorkflowContext, WorkflowDefinition,
+    ANNUAL_1098T, FEE_ASSESSMENT, ParameterDefinition, ParameterKind, WorkflowContext, WorkflowDefinition,
     WorkflowMode, WorkflowResult, WorkflowRunner,
 )
 from shared.banner.term import get_banner_term
@@ -91,6 +90,72 @@ def _defer_runner(service: str, function: str) -> WorkflowRunner:
         return getattr(module, function)(context)
 
     return run
+
+
+POPULATION_ASSIGNMENT_INPUTS = (
+    ParameterDefinition(
+        key="sample_percent", label="Sample percentage (%)", kind=ParameterKind.PERCENT,
+        default=DEFAULT_SAMPLE_FRACTION * 100, minimum=0.01, maximum=100, required=False,
+        help_text="Clear the percentage to use only the student count.",
+    ),
+    ParameterDefinition(
+        key="students_per_environment", label="Students per employee in each environment",
+        kind=ParameterKind.INTEGER, minimum=1, required=False,
+        help_text="100 means 100 TEST and 100 PROD per employee. Enter at least one size. "
+                  "If both are filled, the larger sample wins.",
+    ),
+    ParameterDefinition(
+        key="staff_names", label="Staff receiving assignments", kind=ParameterKind.NAME_LIST,
+        default=DEFAULT_STAFF_NAMES,
+        help_text="One employee per line. The app adds one Additional Accounts pool split across TEST and PROD.",
+    ),
+)
+
+
+POPULATION_INPUTS = {
+    FEE_ASSESSMENT: (
+        ParameterDefinition(
+            key="input_file",
+            label="Source workbook",
+            kind=ParameterKind.INPUT_FILE,
+            default=PROJECT_ROOT / DEFAULT_INPUT_FILE,
+            help_text="Use the AR - Testing Population workbook for one semester.",
+            file_types=(
+                ("Excel workbooks", "*.xlsx *.xlsm"),
+                ("All files", "*.*"),
+            ),
+            default_extension=".xlsx",
+        ),
+        ParameterDefinition(
+            key="output_file",
+            label="Save result as",
+            kind=ParameterKind.OUTPUT_FILE,
+            default=PROJECT_ROOT / DEFAULT_OUTPUT_FILE,
+            help_text="A new formatted workbook will be written here.",
+            file_types=(("Excel workbook", "*.xlsx"),),
+            default_extension=".xlsx",
+        ),
+        *POPULATION_ASSIGNMENT_INPUTS,
+    ),
+    ANNUAL_1098T: (
+        ParameterDefinition(key="input_file", label="Annual Tableau workbook",
+            kind=ParameterKind.INPUT_FILE, file_types=(("Excel workbooks", "*.xlsx *.xlsm"),),
+            help_text="Use AR - Testing Population with Spring, Summer and Fall on the first sheet."),
+        ParameterDefinition(key="tax_year", label="Calendar tax year", kind=ParameterKind.INTEGER,
+            minimum=1900, maximum=9998, default_factory=_review_tax_year,
+            help_text="Only the latest enrollment for each CWID in this year is used."),
+        *POPULATION_ASSIGNMENT_INPUTS,
+        ParameterDefinition(key="output_file", label="Save 1098-T sample as",
+            kind=ParameterKind.OUTPUT_FILE, file_types=(("Excel workbook", "*.xlsx"),),
+            default_extension=".xlsx", help_text="Choose a new .xlsx file in an approved folder."),
+    ),
+}
+
+
+TESTING_TYPE = ParameterDefinition(
+    key="testing_type", label="Testing type", kind=ParameterKind.CHOICE,
+    choices=tuple(POPULATION_INPUTS), default=FEE_ASSESSMENT,
+)
 
 
 WORKFLOWS: tuple[WorkflowDefinition, ...] = (
@@ -211,75 +276,10 @@ WORKFLOWS: tuple[WorkflowDefinition, ...] = (
     WorkflowDefinition(
         workflow_id="population_testing",
         name="Student Testing Population",
-        description=(
-            "Fee Assessment Testing for one semester. Create samples, staff assignments "
-            "and TEST/PROD assignments from the student population workbook."
-        ),
+        description="Create a Fee Assessment or 1098-T sample and assign students to staff for TEST and PROD.",
         category="Testing",
         runner=_defer_runner("population_testing", "run_population_testing"),
-        parameters=(
-            ParameterDefinition(
-                key="input_file",
-                label="Source workbook",
-                kind=ParameterKind.INPUT_FILE,
-                default=PROJECT_ROOT / DEFAULT_INPUT_FILE,
-                help_text=(
-                    "Enter a path, browse, or drop the population workbook here."
-                ),
-                file_types=(
-                    ("Excel workbooks", "*.xlsx *.xlsm"),
-                    ("All files", "*.*"),
-                ),
-                default_extension=".xlsx",
-            ),
-            ParameterDefinition(
-                key="output_file",
-                label="Save result as",
-                kind=ParameterKind.OUTPUT_FILE,
-                default=PROJECT_ROOT / DEFAULT_OUTPUT_FILE,
-                help_text="A new formatted workbook will be written here.",
-                file_types=(("Excel workbook", "*.xlsx"),),
-                default_extension=".xlsx",
-            ),
-            ParameterDefinition(
-                key="sample_percent",
-                label="Sample from each standard group (%)",
-                kind=ParameterKind.PERCENT,
-                default=DEFAULT_SAMPLE_FRACTION * 100,
-                help_text="Graduate Online students are always included.",
-                minimum=0.01,
-                maximum=100,
-            ),
-            ParameterDefinition(
-                key="staff_names",
-                label="Staff receiving assignments",
-                kind=ParameterKind.NAME_LIST,
-                default=DEFAULT_STAFF_NAMES,
-                help_text="Enter one unique name per line.",
-            ),
-        ),
-    ),
-    WorkflowDefinition(
-        workflow_id="population_testing_1098t", name="1098-T Testing Population",
-        description="Select one record per student for the calendar year. Assign 125 TEST and "
-                    "125 PROD accounts per tester plus one backup allocation.",
-        category="Testing",
-        runner=_defer_runner("population_testing", "run_population_testing"),
-        parameters=(
-            ParameterDefinition(key="input_file", label="Annual Tableau workbook",
-                kind=ParameterKind.INPUT_FILE, file_types=(("Excel workbooks", "*.xlsx *.xlsm"),),
-                help_text="Use AR - Testing Population with Spring, Summer and Fall on the first sheet."),
-            ParameterDefinition(key="tax_year", label="Calendar tax year", kind=ParameterKind.INTEGER,
-                minimum=1900, maximum=9998, default_factory=_review_tax_year,
-                help_text="Only the latest enrollment for each CWID in this year is used."),
-            ParameterDefinition(key="staff_names", label="Staff receiving assignments",
-                kind=ParameterKind.NAME_LIST,
-                default=tuple(name for name in DEFAULT_STAFF_NAMES if name != ADDITIONAL_ACCOUNTS),
-                help_text="One tester per line. Additional Accounts is included automatically."),
-            ParameterDefinition(key="output_file", label="Save 1098-T sample as",
-                kind=ParameterKind.OUTPUT_FILE, file_types=(("Excel workbook", "*.xlsx"),),
-                default_extension=".xlsx", help_text="Choose a new .xlsx file in an approved folder."),
-        ),
+        parameters=(TESTING_TYPE, *POPULATION_INPUTS[TESTING_TYPE.default]),
     ),
     WorkflowDefinition(
         workflow_id="refund_review",

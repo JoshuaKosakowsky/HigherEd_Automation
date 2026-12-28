@@ -255,6 +255,74 @@ class QtGuiTests(unittest.TestCase):
         self.assertEqual(captured[0].parameters["banner_source"], "sql")
         self.assertNotIn("frst_file", captured[0].parameters)
 
+    def test_student_testing_type_switch_preserves_separate_inputs_and_reviews(self):
+        window = self.open_app()
+        window.show_workflow(get_workflow("population_testing"))
+        page = window.current_page
+        selector = page.inputs["testing_type"]
+        choices = {button.text(): button for button in selector.options.buttons()}
+        self.assertEqual(set(choices), {"Fee Assessment", "1098-T"})
+        self.assertEqual(selector.text(), "Fee Assessment")
+        self.assertNotIn("tax_year", page.inputs)
+        self.assertNotIn("Additional Accounts", page.inputs["staff_names"].toPlainText())
+        semester = self.root / "semester.xlsx"
+        semester.touch()
+        page.inputs["input_file"].setText(str(semester))
+        page.inputs["staff_names"].setPlainText("Semester Tester")
+        percent = page.inputs["sample_percent"]
+        percent.setText("invalid")
+        page._run()
+        self.assertFalse(page.error.isHidden())
+
+        choices["1098-T"].click()
+        self.assertTrue(page.error.isHidden())
+        self.assertFalse(percent.isVisibleTo(page))
+        self.assertEqual(float(page.inputs["sample_percent"].text()), 25)
+        self.assertNotIn("Additional Accounts", page.inputs["staff_names"].toPlainText())
+        self.assertEqual(page.inputs["input_file"].text(), "")
+        self.assertEqual(page.inputs["output_file"].text(), "")
+        annual = self.root / "annual.xlsx"
+        annual.touch()
+        page.inputs["input_file"].setText(str(annual))
+        page.inputs["output_file"].setText(str(self.root / "annual-result.xlsx"))
+        page.inputs["staff_names"].setPlainText("Annual Tester")
+        year = page.inputs["tax_year"]
+        year.setValue(2025)
+        page.inputs["sample_percent"].clear()
+        with self.assertRaisesRegex(ValueError, "Enter a sample percentage"):
+            page._parse_parameters()
+        for invalid in ("0", "-1", "2.5"):
+            page.inputs["students_per_environment"].setText(invalid)
+            with self.assertRaises(ValueError):
+                page._parse_parameters()
+        page.inputs["students_per_environment"].setText("100")
+        with patch.object(page, "_confirm", return_value=False) as confirm:
+            page._run()
+        context = confirm.call_args.args[0]
+        self.assertEqual(context.workflow_id, "population_testing")
+        self.assertIsNone(context.mode)
+        self.assertEqual(context.parameters, {
+            "sample_percent": None, "students_per_environment": 100,
+            "testing_type": "1098-T", "tax_year": 2025, "staff_names": ("Annual Tester",),
+            "input_file": annual, "output_file": self.root / "annual-result.xlsx",
+        })
+
+        choices["Fee Assessment"].click()
+        self.assertFalse(year.isVisibleTo(page))
+        self.assertEqual(percent.text(), "invalid")
+        percent.setText("30")
+        params = page._parse_parameters()
+        self.assertEqual(params["testing_type"], "Fee Assessment")
+        self.assertEqual(params["input_file"], semester)
+        self.assertEqual(params["staff_names"], ("Semester Tester",))
+        self.assertEqual(params["sample_percent"], 30)
+        self.assertIsNone(params["students_per_environment"])
+        page.inputs["students_per_environment"].setText("100")
+        self.assertEqual(page._parse_parameters(), {**params, "students_per_environment": 100})
+        self.assertNotIn("tax_year", params)
+        choices["1098-T"].click()
+        self.assertEqual(page._parse_parameters(), context.parameters)
+
     def test_refund_admin_source_selection_and_manual_validation(self):
         window = self.open_app()
         window.show_workflow(get_workflow("refund_review"))

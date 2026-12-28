@@ -76,9 +76,9 @@ Python or keep a PowerShell window open.
 
 Available workflows are based on the signed-in Windows login and the shared
 GUI access policy maintained by administrators from inside the app. The name saved
-during setup is used only for the welcome message. Under **Testing**, choose
-**Student Testing Population** for semester fee assessment or **1098-T Testing
-Population** for annual staff samples. Both use the [population testing pipeline](workflows/population_testing/README.md).
+during setup is used only for the welcome message. Open **Testing → Student
+Testing Population** and select **Fee Assessment** for a semester or **1098-T**
+for a calendar year. Both use the [population testing pipeline](workflows/population_testing/README.md).
 Other workflows include the manual-download **Refund Review** and the
 SFTP-backed **Textbook Brokers** preparation and archive workflow. Its second
 step requires confirmation that TSPLOAD applied successfully in Banner. File inputs accept

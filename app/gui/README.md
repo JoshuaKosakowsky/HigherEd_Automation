@@ -110,16 +110,22 @@ The integrated workflows are:
   under their own Windows login. Mac review can display the card but cannot
   install the task. The watcher handles the configured RDC filing and JPMLB
   CSV-to-XLSX workflows.
-- **Testing → Student Testing Population** creates semester Fee Assessment
-  samples using the existing credit and residency groups.
-- **Testing → 1098-T Testing Population** takes the annual AR - Testing
-  Population Tableau export, calendar year, roster and a new workbook path.
-  The app adds one backup pool automatically. Both [population workflows](../../workflows/population_testing/README.md)
+- **Testing → Student Testing Population** has one **Testing type** selector.
+  **Fee Assessment** defaults to a semester sample using credit and residency
+  groups. **1098-T** takes the annual Tableau export, calendar year, roster
+  and a new workbook path. Both forms default to 25%. Enter a student count
+  per employee per environment and clear the percentage for a fixed sample,
+  or keep both to use the larger total. The app adds one Additional Accounts
+  allocation and splits it across TEST and PROD like each employee.
+  Switching types retains each form's inputs while the page stays open.
+  Only the selected type appears in review and runs. Both [testing types](../../workflows/population_testing/README.md)
   assign TEST and PROD in Excel without connecting to Banner. The annual
   workbook can be uploaded separately to **1098-T Reconciliation**. Its first
   sheet includes all selected CWIDs across both environments and the backup pool.
-  For a subset, use a separate CWID list. As with other assignable tools,
-  configure staff access through **Manage views & permissions**.
+  For a subset, use a separate CWID list. **Manage views & permissions**
+  lists Student Testing Population once. A grant for either previous sampling
+  entry resolves to `population_testing` and covers both types. The separate
+  1098-T Reconciliation tool remains administrator-only.
 - **Refund Review** is administrator-only. Choose **Drop, browse, or enter
   source file paths** for matching transaction and account-context XLSX/CSV
   exports, or **Run batched extracts from PROD Insights** to extract both inputs directly

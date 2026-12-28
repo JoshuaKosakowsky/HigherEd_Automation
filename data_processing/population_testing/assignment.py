@@ -37,7 +37,6 @@ def assign_testing_staff(
     *,
     staff_names: tuple[str, ...],
     random_seed: int,
-    backup_limit: int | None = None,
 ) -> pd.DataFrame:
     """
     Assign selected students to staff while keeping
@@ -64,7 +63,6 @@ def assign_testing_staff(
         sort=True,
     )
 
-    eligible = staff_names
     for bucket_id, group in grouped:
         shuffled = group.sample(
             frac=1,
@@ -77,7 +75,7 @@ def assign_testing_staff(
 
         for index in shuffled.index:
             assignee = min(
-                eligible,
+                staff_names,
                 key=lambda name: (
                     assignment_counts[name],
                     staff_names.index(name),
@@ -90,8 +88,6 @@ def assign_testing_staff(
             ] = assignee
 
             assignment_counts[assignee] += 1
-            if assignee == ADDITIONAL_ACCOUNTS and assignment_counts[assignee] == backup_limit:
-                eligible = tuple(name for name in staff_names if name != ADDITIONAL_ACCOUNTS)
 
     return result
 
@@ -101,15 +97,8 @@ def assign_testing_environments(
     *,
     staff_names: tuple[str, ...],
     random_seed: int,
-    backup_test_only: bool = True,
 ) -> pd.DataFrame:
-    """
-    Split each regular staff member's assignments
-    approximately equally between TEST and PROD.
-
-    Fee assessment reserves Additional Accounts for TEST. Annual testing
-    needs a complete backup allocation in each environment.
-    """
+    """Split each tester and the backup pool evenly, giving odd extras to TEST."""
     result = assigned_df.copy()
 
     result["TESTING_ENVIRONMENT"] = ""
@@ -128,14 +117,6 @@ def assign_testing_environments(
         ]
 
         if staff_group.empty:
-            continue
-
-        if backup_test_only and staff_name == ADDITIONAL_ACCOUNTS:
-            result.loc[
-                staff_group.index,
-                "TESTING_ENVIRONMENT",
-            ] = "TEST"
-
             continue
 
         shuffled = staff_group.sample(

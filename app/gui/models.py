@@ -14,6 +14,8 @@ from shared.progress import ProgressReporter
 MANUAL_SOURCE = "manual"
 SQL_SOURCE = "sql"
 STANDALONE_REFUND_SOURCE = "standalone_sql"
+FEE_ASSESSMENT = "Fee Assessment"
+ANNUAL_1098T = "1098-T"
 
 
 class WorkflowMode(str, Enum):

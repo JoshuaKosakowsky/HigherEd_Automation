@@ -6,9 +6,7 @@ import pandas as pd
 from data_processing.shared.cwid_upload import CWID
 from .buckets import RESIDENCY_GROUPS
 from .clean import graduate_online, prepare_population
-from .config import ADDITIONAL_ACCOUNTS
 
-PER_ENVIRONMENT = 125
 BUCKETS = {
     "B000": "Graduate Online",
     "B001": "Graduate Nonres",
@@ -63,11 +61,10 @@ def annual_population(raw: pd.DataFrame, year: int) -> pd.DataFrame:
     return df
 
 
-def annual_targets(df: pd.DataFrame, slots: int) -> dict[str, int]:
+def annual_targets(df: pd.DataFrame, minimum: int) -> dict[str, int]:
     """Fit the closest feasible graduate total within two equal residency quotas."""
     counts = df["BUCKET_ID"].value_counts().reindex(BUCKETS, fill_value=0)
     online, grad_n, grad_r, under_n, under_r = map(int, counts)
-    minimum = 2 * PER_ENVIRONMENT * slots
     # Round the ordinary sample up to a pair so no online student is dropped.
     per_side = max(0, (minimum - online + 1) // 2)
     if min(grad_n + under_n, grad_r + under_r) < per_side:
@@ -90,39 +87,3 @@ def annual_targets(df: pd.DataFrame, slots: int) -> dict[str, int]:
         "B000": online, "B001": nonres, "B002": resident,
         "B003": per_side - nonres, "B004": per_side - resident,
     }
-
-
-def validate_annual(
-    df: pd.DataFrame, targets: dict[str, int], staff: tuple[str, ...], year: int,
-) -> pd.DataFrame:
-    selected = df.loc[df["SELECTED_FOR_TESTING"]]
-    checks = []
-
-    def check(name: str, passed: bool, detail: str) -> None:
-        if not passed:
-            raise ValueError(f"1098-T validation failed: {name}. {detail}")
-        checks.append({"Check": name, "Status": "PASS", "Detail": detail})
-
-    check("One row per student", df["CWID"].is_unique and df["Term"].str.startswith(str(year)).all(),
-          f"{year} | {len(df):,} unique students | {len(selected):,} selected")
-    counts = selected["BUCKET_ID"].value_counts().reindex(BUCKETS, fill_value=0)
-    check("All five sampling targets", counts.to_dict() == targets,
-          " | ".join(f"{BUCKETS[k]}: {v}" for k, v in targets.items()))
-    online = df["IS_GRAD_ONLINE"]
-    check("All Graduate Online selected", df.loc[online, "SELECTED_FOR_TESTING"].all(),
-          f"{online.sum():,} online students")
-    residency = selected["RESIDENCY_BUCKET"].value_counts()
-    residents, nonresidents = residency.get("RL", 0), residency.get("N", 0)
-    check("Residency split excluding online", residents == nonresidents,
-          f"R/L: {residents:,} | N: {nonresidents:,}")
-    check("Assigned to staff and environment", selected["ASSIGNED_TO"].isin(staff).all()
-          and selected["TESTING_ENVIRONMENT"].isin(["TEST", "PROD"]).all(),
-          f"{len(staff) - 1} testers and one backup pool")
-    for name in staff:
-        assignments = selected.loc[selected["ASSIGNED_TO"].eq(name), "TESTING_ENVIRONMENT"]
-        test, prod = assignments.eq("TEST").sum(), assignments.eq("PROD").sum()
-        valid = min(test, prod) >= PER_ENVIRONMENT and abs(test - prod) <= 1
-        if name == ADDITIONAL_ACCOUNTS:
-            valid = test == prod == PER_ENVIRONMENT
-        check(f"Allocation for {name}", valid, f"TEST: {test} | PROD: {prod}")
-    return pd.DataFrame(checks)

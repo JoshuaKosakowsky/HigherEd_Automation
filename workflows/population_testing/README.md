@@ -1,26 +1,59 @@
 # Student testing populations
 
-Both entries under **Testing** use the Tableau **AR - Testing Population**
-export, the shared [pipeline](../../data_processing/population_testing/pipeline.py)
-and the existing roster editor. TEST and PROD are assignment labels in a local
-workbook. Neither entry connects to Banner or changes student accounts.
+In **Testing → Student Testing Population**, choose **Fee Assessment** (default)
+or **1098-T** under **Testing type**. Each type keeps its own inputs while
+the form is open. Review shows the selected type and its fields only.
+Both use the Tableau **AR - Testing Population** export, the shared
+[pipeline](../../data_processing/population_testing/pipeline.py) and the roster
+editor. TEST and PROD are assignment labels in a local workbook. The workflow
+does not connect to Banner or change student accounts.
 Keep source and result workbooks in approved locations for student data.
 
-## Student Testing Population (semester fee assessment)
+## Sample size and assignments
 
-The original `population_testing` workflow and its existing command-line
-launcher use residency, level and registered-credit bands. The default
-sample is 25% of each ordinary group, rounded up. Every Graduate Online
-student is included. Additional Accounts receives TEST assignments only.
+Both forms default to **25%** with a blank student count. Enter at least
+one size. A percentage sets population coverage. A count sets the number of
+students to test per employee in **each** environment. With both entered,
+compare the two totals and draw the larger sample once. Clear the percentage
+to use only the count. The **Validation** sheet shows the totals entered or
+calculated, the winning method, the number selected and each TEST/PROD split.
+
+- Enter regular testers only. The app adds **Additional Accounts** once as a
+  full backup allocation. The fixed target is the positive whole number
+  entered × 2 environments × (testers + 1). For two employees, 100 means
+  600 students, including 100 TEST and 100 PROD backups.
+- Select all **Graduate Online** students (program begins with X). They count
+  toward the fixed target. If they alone exceed it, keep them all. The
+  percentage calculation depends on the testing type below.
+- Sample without replacement using the shared daily seed. Balance workloads
+  across staff and backups to within one student. Split each allocation
+  evenly, giving TEST the extra student for an odd count. If a quota cannot
+  be filled, stop before writing the workbook.
+
+## Fee Assessment
+
+Use the semester export. Group ordinary students by residency, level and
+registered-credit band. Round each group's percentage up, then add all
+Graduate Online students. If the fixed target wins, subtract the online
+count and distribute remaining places in proportion to ordinary group sizes.
+Allocate leftover places by largest fractional remainder, breaking ties by
+bucket ID. A tie between the two totals keeps the percentage grouping.
+
+For example, two groups of five and two online students give 2 + 2 + 2 = 6
+at 25%. For a fixed sample of eight, select three per group and both online.
 The existing worksheet order, names and columns are unchanged.
 
-## 1098-T Testing Population
+The semester launcher accepts `-SamplePercent` and `-StudentsPerEnvironment`
+(Python flags `--sample-percent` and `--students-per-environment`). Omitting
+both flags uses 25%. Passing just a count uses that count alone.
+
+## 1098-T
 
 [Issue #52](https://github.com/JoshuaKosakowsky/HigherEd_Automation/issues/52)
 tracks the annual staff sample. The Bursar requested five groups so the
 sample covers residency and level without the semester credit bands.
-The owner confirmed full Graduate Online coverage and a backup allocation
-of 125 TEST and 125 PROD when implementing #52.
+To reproduce the original 125 TEST and 125 PROD allocation per person
+and backup, clear the percentage and enter 125 as the count.
 
 Use a first-sheet export of Spring, Summer and Fall for the calendar tax
 year from Tableau → Banner SaaS Reports → Production - Accounts Receivable
@@ -41,20 +74,17 @@ year from September, consistent with the reconciliation form.
    such student, regardless of residency or credit load. Divide the remaining
    students into **Graduate Nonres**, **Graduate Res**, **Undergrad Nonres**
    and **Undergrad Res**. R and L count as residents, N as nonresident.
-3. Target 250 unique students per regular tester plus 250 for backup.
-   Subtract the online students and round the remaining count up to a pair
+3. Apply the percentage to the unique annual population, including online
+   students, and round up. From the winning target subtract the online
+   students and round any remaining count up to a pair
    for an exact 50/50 residency split. The graduate target is the rounded
    graduate share of the deduplicated population times the total sample.
    Count online students toward that target. Choose the closest feasible
    graduate count within the two residency quotas, splitting each level as
    evenly as possible. If the resident or nonresident supply cannot fill
    its quota, report the required and available counts before writing.
-4. Sample without replacement using the shared daily seed. Balance assignments
-   across the roster. Each regular tester receives at least 125 TEST and
-   125 PROD. Additional Accounts receives exactly 125 of each. Any extra
-   accounts go to regular testers. An odd assignment count gives TEST the
-   extra account. If online students alone meet or exceed the minimum,
-   the minimum leaves no ordinary slots and all online students are retained.
+4. If the online count meets or exceeds the winning target, no ordinary
+   places remain. Otherwise pairing can add one student to the target.
 
 ### Output and review
 
@@ -74,10 +104,14 @@ Excel filters. Use a separate values-only list for any narrower review.
 
 - A student in Spring and Fall 2026 and Spring 2027 contributes one Fall row
   to the 2026 population. Graduate residency L maps to Graduate Res.
-- With one tester and backup, 1,000 unique students, 400 graduates including
+- At 25% with four ordinary groups of 250 and no online students, 1098-T
+  selects 250 students. Fee Assessment rounds up per group and selects 252.
+  With one tester plus backup, a count of 100 beats either percentage at
+  400 students. A count of 25 gives 100, so the percentage wins instead.
+- With count 125 alone, one tester and backup, 1,000 unique students, 400 graduates including
   100 online and sufficient supply, select 100 online, 50 graduates per
   residency and 150 undergraduates per residency.
-- With two testers, backup and one online student, select 375 per ordinary
+- With count 125 alone, two testers, backup and one online student, select 375 per ordinary
   residency plus that student. One tester gets 126 TEST and 125 PROD.
   The second tester and backup each receive 125 in both environments.
 
