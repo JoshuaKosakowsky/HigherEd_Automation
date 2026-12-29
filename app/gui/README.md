@@ -875,10 +875,10 @@ Staff installations follow `main`. Administrators can select `main` or
 `Development` in the **Update branch** dropdown and then choose **Check for
 updates**. The dropdown starts on the installed branch. Checking the other
 branch previews its version, Git revision and setup requirement while the
-installation stays on its current branch. When the branches point to the same
+installation stays on its current branch. When the two permanent branches point to the same
 commit, the app reports that they match and offers no branch switch. A pending
 update on the installed branch can still be installed through a normal check.
-A development check refuses a version older than the installed one.
+Switching from main to Development refuses an older version.
 
 Choose **Install from Development** or **Install from main** to install the
 checked revision and follow that branch. The installer reloads the signed-in
@@ -886,6 +886,31 @@ account's administrator permission and verifies the checked revision before
 switching. Returning to `main` can install an earlier stable version. The old
 branch remains available locally, and ordinary updates are fast-forward-only.
 A single-branch clone gains an additional fetch mapping for the target branch.
+
+Only the active administrator whose login matches the shared policy's
+`metadata.ownerLogin` (the **Protected** profile) can use **Refresh branches**.
+The owner starts with just the installed branch. Refresh to choose another
+branch, including `main` or `Development`. Other administrators keep the
+two permanent choices. Refresh reads published branches from the configured Git
+remote, including branches absent from a single-branch clone. It reads
+`APP_VERSION` at each remote tip without running the branch's code. Only
+branches with a readable version of 0.38.1 or later appear after refresh.
+Refreshing clears any pending installation preview. It leaves the installed
+branch, working files and tracking configuration unchanged.
+
+Choose a trusted branch, click **Check for updates**, review its name,
+version, revision and setup warning, then choose **Install selected branch**.
+The app rechecks owner access and the selected revision before switching.
+Temporary branches need version 0.38.1 or later so the installed app can switch
+back. Branches used for testing can share a commit and still be selected
+independently. After reopening, ordinary updates follow that branch and
+require the protected administrator. Keep staff installations on `main`.
+
+If GitHub deletes the temporary branch, refresh and select `main` or
+`Development` to return. The local feature branch stays intact. If Git has
+also pruned its tracking reference, choose a destination containing the
+installed commit. If neither contains it, review the local branch in Git
+before switching manually. The updater never discards unmerged work.
 
 For a work PC running 0.33.0 after switching to `Development` in 0.34.0, first
 bring the remote `Development` branch up to the released `main`. Use the regular

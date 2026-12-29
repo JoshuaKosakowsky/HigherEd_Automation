@@ -108,7 +108,8 @@ login and shortcut.
 
 1. On `main`, use **App updates** to install the current release, then close and
    reopen. Bring `Development` up to that same release before testing it.
-2. As an app administrator, select `Development` in **Update branch** and
+2. As an app administrator, use **Refresh branches** first if signed in as
+   the protected owner. Select `Development` in **Update branch** and
    click **Check for updates**. When the branches match, confirm the app reports
    the shared commit and disables installation. Publish a development-only fix
    and check again. Review the version and revision while still on `main`.
@@ -116,10 +117,18 @@ login and shortcut.
 3. Publish another development-only fix. Check for and install it,
    then reopen and verify the revision changed. A separate `main` installation
    should stay at the stable revision and hide the dropdown from staff.
-4. While `Development` is ahead, select `main` and choose **Check for updates**, then
+4. While `Development` is ahead, refresh as owner if needed, select `main`
+   and choose **Check for updates**, then
    **Install from main**. Reopen and verify the stable revision and that
    ordinary updates follow `main` again.
    Rerun `setup.ps1` before reopening whenever the app reports setup changes.
+5. On the owner's test installation, use **Refresh branches** with a trusted
+   temporary branch based on 0.38.1 or later. Confirm older versions and
+   archives without a version are absent. Check the preview, install,
+   reopen and verify the branch and Git revision. After the branch merges
+   and is deleted remotely, refresh and return to the merge destination.
+   Verify another administrator sees only `main` and `Development` on a
+   permanent branch and that staff see no branch controls.
 
 GitHub Actions documentation:
 [Understanding GitHub Actions](https://docs.github.com/en/actions/get-started/understand-github-actions).

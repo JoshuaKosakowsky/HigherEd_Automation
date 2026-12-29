@@ -28,7 +28,7 @@ class UpdatesPage(QWidget):
         self.updater = updater
         self.plan: UpdatePlan | BranchSwitchPlan | None = None
         self.result_queue: queue.Queue[
-            tuple[UpdatePlan | BranchSwitchPlan | EquivalentBranches | None, UpdateError | None]
+            tuple[UpdatePlan | BranchSwitchPlan | EquivalentBranches | tuple[str, ...] | None, UpdateError | None]
         ] | None = None
         self.needs_restart = False
         self.installing = False
@@ -49,16 +49,30 @@ class UpdatesPage(QWidget):
         branch_caption = label("Update branch", wrap=False)
         self.branch_picker = QComboBox()
         self.branch_picker.setAccessibleName("Update branch")
-        self.branch_picker.addItems(UPDATE_BRANCHES)
-        if branch in UPDATE_BRANCHES:
-            self.branch_picker.setCurrentText(branch)
+        self.branch_picker.setMinimumContentsLength(14)
+        self.branch_picker.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+        owner = self.updater.can_switch_branch(owner_only=True)
+        # Until refresh we know the running version, but not the other remote versions.
+        if owner and branch and branch != "HEAD":
+            self.branch_picker.addItem(branch)
+        else:
+            self.branch_picker.addItems(UPDATE_BRANCHES)
+            if branch in UPDATE_BRANCHES:
+                self.branch_picker.setCurrentText(branch)
         branch_caption.setBuddy(self.branch_picker)
         branch_row.addWidget(branch_caption)
-        branch_row.addWidget(self.branch_picker)
-        branch_row.addStretch()
-        self.branch_controls.setVisible(bool(branch in UPDATE_BRANCHES and self.updater.can_switch_branch()))
+        branch_row.addWidget(self.branch_picker, 1)
+        self.refresh_button = button("Refresh branches", lambda: self._start(install=False, refresh=True))
+        self.refresh_button.setVisible(owner)
+        branch_row.addWidget(self.refresh_button)
+        self.branch_controls.setVisible(bool(branch and branch != "HEAD" and (
+            owner or (branch in UPDATE_BRANCHES and self.updater.can_switch_branch())
+        )))
         layout.addWidget(self.branch_controls)
-        self.status = label("Ready to check for updates.", "status")
+        ready = "Ready to check for updates."
+        if owner and not self.branch_controls.isHidden():
+            ready += " Refresh branches to choose another compatible branch."
+        self.status = label(ready, "status")
         layout.addWidget(self.status)
         self.progress = QProgressBar()
         self.progress.setRange(0, 0)
@@ -89,7 +103,7 @@ class UpdatesPage(QWidget):
         self.install_button.setEnabled(False)
         self.status.setText(f"Ready to check {branch} for updates.")
 
-    def _start(self, *, install: bool) -> None:
+    def _start(self, *, install: bool, refresh: bool = False) -> None:
         if self.result_queue is not None or self.needs_restart or (install and not self.plan):
             return
         plan = self.plan
@@ -101,7 +115,10 @@ class UpdatesPage(QWidget):
         self.check_button.setEnabled(False)
         self.install_button.setEnabled(False)
         self.branch_picker.setEnabled(False)
-        if not install and selected:
+        self.refresh_button.setEnabled(False)
+        if refresh:
+            self.status.setText("Refreshing branches…")
+        elif not install and selected:
             self.status.setText(f"Checking {selected} for updates…")
         else:
             self.status.setText("Installing update…" if install else "Checking update source…")
@@ -110,7 +127,9 @@ class UpdatesPage(QWidget):
 
         def work() -> None:
             try:
-                if install:
+                if refresh:
+                    results.put((self.updater.refresh_branches(), None))
+                elif install:
                     if isinstance(plan, BranchSwitchPlan):
                         self.updater.switch_branch(plan)
                     else:
@@ -156,6 +175,21 @@ class UpdatesPage(QWidget):
             if plan.setup_required:
                 message += " Setup components changed. Ask your administrator to run setup.ps1 before reopening."
             self.status.setText(message)
+        elif isinstance(plan, tuple):
+            selected = self.branch_picker.currentText()
+            self.branch_picker.clear()
+            self.branch_picker.addItems([name for name in UPDATE_BRANCHES if name in plan])
+            self.branch_picker.addItems([name for name in plan if name not in UPDATE_BRANCHES])
+            if selected in plan:
+                self.branch_picker.setCurrentText(selected)
+            elif self.installed_branch in plan:
+                self.branch_picker.setCurrentText(self.installed_branch)
+            if not plan:
+                self.status.setText("No remote branches with a readable app version of 0.38.1 or later were found.")
+            elif self.installed_branch not in plan:
+                self.status.setText("The installed branch is no longer available for testing. Select main or Development and check for updates.")
+            else:
+                self.status.setText("Branch list refreshed. Select a branch and check for updates.")
         elif isinstance(plan, EquivalentBranches):
             message = f"main and Development are on the same commit ({plan.shared_commit[:12]})."
             if plan.installed_commit != plan.shared_commit:
@@ -178,9 +212,13 @@ class UpdatesPage(QWidget):
         if self.needs_restart:
             self.restart_required.emit()
             self.close_button.show()
-        self.check_button.setEnabled(not self.needs_restart)
+        self.check_button.setEnabled(not self.needs_restart and self.branch_picker.count() > 0)
         branch_preview = isinstance(self.plan, BranchSwitchPlan)
-        self.install_button.setText(f"Install from {self.plan.branch}" if branch_preview else "Install update")
+        if branch_preview and self.plan.branch not in UPDATE_BRANCHES:
+            self.install_button.setText("Install selected branch")
+        else:
+            self.install_button.setText(f"Install from {self.plan.branch}" if branch_preview else "Install update")
         self.install_button.setEnabled(bool(self.plan and (branch_preview or self.plan.commit_count)) and not self.needs_restart)
         self.branch_picker.setEnabled(not self.needs_restart)
+        self.refresh_button.setEnabled(not self.needs_restart)
         self.busy_changed.emit(False)

@@ -1221,6 +1221,7 @@ class QtGuiTests(unittest.TestCase):
         page = window.current_page
         self.assertIsInstance(page, UpdatesPage)
         self.assertTrue(page.branch_controls.isHidden())
+        self.assertTrue(page.refresh_button.isHidden())
         self.assertIn("main", page.branch_label.text())
         self.assertTrue(page.check_button.isEnabled())
         plan = UpdatePlan(self.root, "main", "origin", "refs/remotes/origin/main",
@@ -1249,17 +1250,71 @@ class QtGuiTests(unittest.TestCase):
         self.assertIs(window.current_page, page)
         self.assertTrue(window.close())
 
+    def test_protected_owner_refreshes_active_branches_and_invalidates_preview(self):
+        from app.gui.services.updates import BranchSwitchPlan, InstalledRevision, RepositoryUpdater
+
+        with patch.object(RepositoryUpdater, "installed_revision", return_value=InstalledRevision("feat/cashier", "a" * 12)):
+            window = self.open_app()
+        with patch("app.gui.services.updates.get_current_login", return_value="OWNER"):
+            window.show_updates()
+        page = window.current_page
+        self.assertTrue(page.refresh_button.isVisible())
+        self.assertEqual(page.branch_picker.currentText(), "feat/cashier")
+        self.assertEqual(page.branch_picker.count(), 1)
+
+        def refresh(*names):
+            with patch.object(page.updater, "refresh_branches", return_value=names):
+                page.refresh_button.click()
+                self.assertFalse(page.branch_picker.isEnabled())
+                self.assertFalse(page.refresh_button.isEnabled())
+                deadline = time.monotonic() + 3
+                while page.result_queue is not None and time.monotonic() < deadline:
+                    self.qt.processEvents()
+                    time.sleep(0.01)
+            self.assertFalse(window._busy)
+            self.assertTrue(page.refresh_button.isEnabled())
+
+        refresh("Development", "feat/accounting", "feat/cashier", "main")
+        self.assertEqual([page.branch_picker.itemText(i) for i in range(page.branch_picker.count())],
+                         ["main", "Development", "feat/accounting", "feat/cashier"])
+        self.assertEqual(page.branch_picker.currentText(), "feat/cashier")
+        page.branch_picker.setCurrentText("feat/accounting")
+        page.result_queue = queue.Queue()
+        plan = BranchSwitchPlan(self.root, ("feat/cashier", "origin", "refs/remotes/origin/feat/cashier", "a" * 40),
+                                "feat/accounting", "b" * 40, "0.38.1", False)
+        page.result_queue.put((plan, None))
+        page._poll()
+        self.assertTrue(page.install_button.isEnabled())
+        self.assertIn("feat/accounting", page.status.text())
+        refresh("Development", "main")
+        self.assertEqual(page.branch_picker.count(), 2)
+        self.assertIsNone(page.plan)
+        self.assertFalse(page.install_button.isEnabled())
+        self.assertIn("no longer", page.status.text())
+        refresh("main")
+        self.assertEqual(page.branch_picker.count(), 1)
+        self.assertEqual(page.branch_picker.currentText(), "main")
+        refresh()
+        self.assertEqual(page.branch_picker.count(), 0)
+        self.assertIn("0.38.1", page.status.text())
+        self.assertFalse(page.check_button.isEnabled())
+        refresh("main", "Development")
+        self.assertTrue(page.check_button.isEnabled())
+
     def test_admin_previews_stable_revision_before_install_and_restart(self):
         from app.gui.services.updates import (
             BranchSwitchPlan, EquivalentBranches, InstalledRevision, RepositoryUpdater, UpdatePlan,
         )
 
+        self.payload["users"]["ADMIN"] = dict(self.payload["users"]["OWNER"])
+        self.write_policy()
         with patch.object(RepositoryUpdater, "installed_revision", return_value=InstalledRevision("Development", "a" * 12)):
-            window = self.open_app()
-        with patch("app.gui.services.updates.get_current_login", return_value="OWNER"):
+            window = self.open_app("ADMIN")
+        with patch("app.gui.services.updates.get_current_login", return_value="ADMIN"):
             window.show_updates()
         page = window.current_page
         self.assertFalse(page.branch_controls.isHidden())
+        self.assertTrue(page.refresh_button.isHidden())
         self.assertEqual([page.branch_picker.itemText(i) for i in range(page.branch_picker.count())],
                          ["main", "Development"])
         self.assertEqual(page.branch_picker.currentText(), "Development")

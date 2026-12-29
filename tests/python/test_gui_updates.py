@@ -43,6 +43,7 @@ class RepositoryUpdaterTests(unittest.TestCase):
             'metadata': {'ownerLogin': 'ADMIN'},
             'users': {
                 'ADMIN': {'displayName': 'Test Administrator', 'jobTitle': 'Manager', 'view': 'administrator'},
+                'OTHER': {'displayName': 'Other Administrator', 'jobTitle': 'Manager', 'view': 'administrator'},
                 'STAFF': {'displayName': 'Test Staff', 'jobTitle': 'Analyst', 'view': 'analyst'},
             },
             'views': {'administrator': {'workflows': ['*']}, 'analyst': {'workflows': []}},
@@ -69,12 +70,130 @@ class RepositoryUpdaterTests(unittest.TestCase):
         self.git(self.source, 'checkout', '-b', 'Development')
         self.git(self.source, 'push', 'origin', 'Development')
 
+    def publish_feature(self):
+        self.git(self.source, 'checkout', '-b', 'feat/cashier')
+        self.publish('app/gui/__init__.py', 'APP_VERSION = "0.38.1"\n')
+
     def switch(self, branch, login='ADMIN'):
         with patch('app.gui.services.updates.get_current_login', return_value=login):
             plan = self.staff_updater.check_branch(branch)
             self.assertIsInstance(plan, BranchSwitchPlan)
             self.staff_updater.switch_branch(plan)
             return plan
+
+    def test_refresh_lists_only_active_remote_heads_and_requires_protected_admin(self):
+        self.publish_feature()
+        self.git(self.source, 'push', 'origin', 'HEAD:refs/tags/demo', 'HEAD:refs/heads/feat/accounting')
+        self.git(self.clone, 'fetch', 'origin')
+        self.git(self.source, 'push', 'origin', '--delete', 'feat/accounting')
+        with patch('app.gui.services.updates.get_current_login', return_value='admin'):
+            self.assertEqual(self.staff_updater.refresh_branches(), ('feat/cashier',))
+            for invalid in ('feat/accounting', 'demo', '--help', 'main:refs/heads/other', 'HEAD'):
+                with self.subTest(invalid=invalid), self.assertRaisesRegex(UpdateError, 'unavailable'):
+                    self.staff_updater.check_branch(invalid)
+        for login in ('OTHER', 'STAFF', None):
+            with patch('app.gui.services.updates.get_current_login', return_value=login):
+                with self.assertRaisesRegex(UpdateError, 'protected'):
+                    self.staff_updater.refresh_branches()
+                with self.assertRaisesRegex(UpdateError, 'protected'):
+                    self.staff_updater.check_branch('feat/cashier')
+        self.assertEqual(self.git(self.clone, 'branch', '--list'), '* main')
+        self.publish_development()
+        self.switch('Development', 'OTHER')
+
+    def test_refresh_filters_by_numeric_version_without_installing_or_tracking_archives(self):
+        narrow = self.root / 'single'
+        self.git(self.root, 'clone', '--single-branch', str(self.remote), str(narrow))
+        updater = RepositoryUpdater(narrow, access_config_path=self.policy)
+        before = self.git(narrow, 'show-ref')
+        self.git(self.source, 'checkout', '-b', 'archive')
+        (self.source / 'app/gui/__init__.py').unlink()
+        self.commit('Before GUI')
+        self.git(self.source, 'push', 'origin', 'HEAD')
+        for branch, version in [('legacy', '0.38.0'), ('invalid', 'unknown'), ('feat/new', '0.38.10'),
+                                ('feat/major', '1.0.0'), ('feat/exact', '0.38.1')]:
+            self.git(self.source, 'checkout', '-b', branch)
+            self.publish('app/gui/__init__.py', f'APP_VERSION = "{version}"\n')
+        with patch('app.gui.services.updates.get_current_login', return_value='ADMIN'):
+            self.assertEqual(updater.refresh_branches(), ('feat/exact', 'feat/major', 'feat/new'))
+            self.assertEqual(self.git(narrow, 'show-ref'), before)
+            self.assertEqual(self.git(narrow, 'config', '--get-all', 'remote.origin.fetch'),
+                             '+refs/heads/main:refs/remotes/origin/main')
+            plan = updater.check_branch('feat/exact')
+            updater.switch_branch(plan)
+            self.assertEqual(updater.installed_revision().branch, 'feat/exact')
+            self.publish('app/gui/__init__.py', 'APP_VERSION = "0.38.0"\n')
+            with self.assertRaisesRegex(UpdateError, '0.38.1'):
+                updater.check()
+
+    def test_owner_access_rechecked_on_switch_and_temporary_branch_updates(self):
+        self.publish_feature()
+        with patch('app.gui.services.updates.get_current_login', return_value='ADMIN'):
+            plan = self.staff_updater.check_branch('feat/cashier')
+            policy = json.loads(self.policy.read_text())
+            policy['metadata']['ownerLogin'] = 'OTHER'
+            self.policy.write_text(json.dumps(policy))
+            with self.assertRaisesRegex(UpdateError, 'protected'):
+                self.staff_updater.switch_branch(plan)
+            self.assertEqual(self.updater.installed_revision().branch, 'main')
+        self.switch('feat/cashier', 'OTHER')
+        self.publish('requirements.txt', 'synthetic==1.0\n')
+        with patch('app.gui.services.updates.get_current_login', return_value='OTHER'):
+            pending = self.staff_updater.check()
+            self.assertTrue(pending.setup_required)
+            policy['users']['OTHER']['active'] = False
+            self.policy.write_text(json.dumps(policy))
+            with self.assertRaisesRegex(UpdateError, 'protected'):
+                self.staff_updater.install(pending)
+            with self.assertRaisesRegex(UpdateError, 'protected'):
+                self.staff_updater.refresh_branches()
+        with patch('app.gui.services.updates.get_current_login', return_value='ADMIN'):
+            with self.assertRaisesRegex(UpdateError, 'protected'):
+                self.staff_updater.check()
+            with self.assertRaisesRegex(UpdateError, 'protected'):
+                self.staff_updater.check_branch('main')
+        self.assertFalse((self.clone / 'requirements.txt').exists())
+
+    def test_owner_can_follow_equal_feature_tips_and_return_after_remote_deletion(self):
+        self.publish_feature()
+        self.git(self.source, 'push', 'origin', 'HEAD:refs/heads/feat/accounting')
+        self.switch('feat/cashier')
+        self.switch('feat/accounting')
+        self.git(self.source, 'checkout', 'feat/accounting')
+        self.publish()
+        with patch('app.gui.services.updates.get_current_login', return_value='ADMIN'):
+            self.staff_updater.install(self.staff_updater.check())
+        self.assertEqual((self.clone / 'app.txt').read_text(), 'updated\n')
+        self.git(self.source, 'push', 'origin', '--delete', 'feat/accounting')
+        self.switch('main')
+        self.assertEqual((self.clone / 'app.txt').read_text(), 'initial\n')
+        self.assertEqual(self.git(self.clone, 'rev-parse', 'feat/accounting'),
+                         self.git(self.source, 'rev-parse', 'HEAD'))
+
+    def test_return_to_development_after_merge_and_prune(self):
+        self.publish_feature()
+        self.switch('feat/cashier')
+        self.publish_development()
+        self.git(self.source, 'push', 'origin', '--delete', 'feat/cashier')
+        self.git(self.clone, 'fetch', '--prune')
+        self.switch('Development')
+        self.assertEqual(self.updater.installed_revision().branch, 'Development')
+
+    def test_feature_must_support_return_and_still_match_preview_at_install(self):
+        self.git(self.source, 'push', 'origin', 'HEAD:refs/heads/old')
+        with patch('app.gui.services.updates.get_current_login', return_value='ADMIN'):
+            with self.assertRaisesRegex(UpdateError, '0.38.1'):
+                self.staff_updater.check_branch('old')
+            self.publish_feature()
+            plan = self.staff_updater.check_branch('feat/cashier')
+            self.publish()
+            with self.assertRaisesRegex(UpdateError, 'update source changed'):
+                self.staff_updater.switch_branch(plan)
+            plan = self.staff_updater.check_branch('feat/cashier')
+            self.git(self.source, 'push', 'origin', '--delete', 'feat/cashier')
+            with self.assertRaisesRegex(UpdateError, 'unavailable'):
+                self.staff_updater.switch_branch(plan)
+        self.assertEqual(self.git(self.clone, 'branch', '--list'), '* main')
 
     def test_check_does_not_install_and_install_preserves_ignored_settings(self):
         self.publish()
