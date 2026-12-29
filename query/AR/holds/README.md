@@ -147,6 +147,47 @@ financial data remains visible as review exceptions. The app uses the existing
 administrator Connections picker and complete-result workbook export.
 See [rules, synthetic examples and first-run checks](term_balances_no_au_README.md).
 
+## In-house collections
+
+Run [`in_house_collections.sql`](in_house_collections.sql) as a standalone
+Banner Insights question with no parameters. It returns one row per student
+account when **at least one of the three displayed terms is positive** and
+**the full account balance is positive** after rounding to cents. A credit
+outside the window can completely offset a displayed debt.
+
+- The database date selects the current Mines term and the previous two,
+  including Summer, using the [Mines calendar](../../../config/institutions/mines/banner_terms.json).
+  Each term code appears next to its balance, oldest first. December 2026
+  shows `202610`, `202655`, `202680`. January 2027 shows `202655`, `202680`, `202710`.
+- As in the [outreach report](https://github.com/JoshuaKosakowsky/HigherEd_Automation/issues/59),
+  any student history qualifies, including former students. Any `CO` hold
+  record excludes the student, regardless of dates. Other holds, registration
+  and charge due dates do not restrict this list.
+- Each term uses [posted charges minus payments](term_balances_no_au_README.md#financial-rules-and-cross-term-review)
+  with reversal signs preserved. No activity displays zero. Credits remain
+  negative in their posted terms. **Account Balance** uses all postings,
+  including older and future terms, summed before rounding. A missing amount
+  or missing, duplicate or unknown detail type excludes the account because
+  its balance cannot be verified.
+- Review payment application in Banner before outreach. The term columns
+  show where activity posted and do not allocate a credit to a specific debt.
+  Use **Account Balance** for the net amount owed across all terms.
+- [Preferred contacts](#past-due-amount-and-contacts) are optional. If there
+  is no unique current identity with an ID, identity and contact fields stay
+  blank. **Comments** starts blank in each export. Notes entered in Excel
+  stay in that workbook.
+
+| Synthetic example for a December run | Result |
+| --- | --- |
+| Fall charge of $100, prior-year credit of $100 or more | Excluded because the account is paid or in credit |
+| Fall charge of $100, prior-year credit of $75 | Included with $100 in Fall and $25 overall |
+| Spring credit of $60, Summer charge of $10, next Spring charge of $200 | Included with $10 in Summer and $150 overall |
+| Debt only in next Spring | Excluded because none of the displayed terms is positive |
+| Positive Fall and account balances, expired CO hold | Excluded because of CO history |
+
+Before first use, run [the schema check](validate_hold_schema.sql) and compare
+fully offset and partially offset accounts with Banner in TEST.
+
 ## Collections demographic and academic profile
 
 `collections_student_profile.sql` is the shared Insights/app report for all
