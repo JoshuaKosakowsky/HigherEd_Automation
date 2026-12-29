@@ -81,6 +81,8 @@ class WorkflowRegistryTests(unittest.TestCase):
             get_workflow("population_testing").name,
             "Student Testing Population",
         )
+        self.assertNotIn("population_testing_1098t", ids)
+        self.assertTrue(get_workflow("tax_1098t").administrator_only)
         self.assertEqual(get_workflow("refund_review").name, "Refund Review")
         self.assertEqual(get_workflow("textbook_brokers").name, "Textbook Brokers")
 
@@ -200,6 +202,16 @@ class WorkflowAccessTests(unittest.TestCase):
     def test_staff_have_no_workflows_until_explicitly_assigned(self) -> None:
         self.assertEqual(self.visible_ids("ANALYST1"), set())
         self.assertEqual(self.visible_ids("CASHIER1"), set())
+
+    def test_population_grants_collapse_to_one_assignable_workflow(self) -> None:
+        payload = json.loads(self.config_path.read_text(encoding="utf-8"))
+        for grants in (["population_testing"], ["population_testing_1098t"],
+                       ["population_testing", "population_testing_1098t"]):
+            with self.subTest(grants=grants):
+                payload["views"]["analyst"]["workflows"] = grants
+                self.config_path.write_text(json.dumps(payload), encoding="utf-8")
+                self.assertEqual(self.visible_ids("ANALYST1"), {"population_testing"})
+                self.assertEqual(self.visible_ids("CASHIER1"), set())
 
     def test_unassigned_user_sees_no_workflows(self) -> None:
         self.assertEqual(self.visible_ids("UNASSIGNED1"), set())
@@ -353,6 +365,14 @@ class BannerTermTests(unittest.TestCase):
         self.assertEqual(term.name, "Fall 2026")
 
 class PopulationTestingAdapterTests(unittest.TestCase):
+    def test_unknown_or_incomplete_type_cannot_run_fee_assessment(self) -> None:
+        for choice in ("Other", "1098-T"):
+            with self.subTest(choice=choice), self.assertRaises(ValueError):
+                run_population_testing(WorkflowContext("population_testing", {
+                    "testing_type": choice, "input_file": "input.xlsx", "output_file": "output.xlsx",
+                    "staff_names": ("Tester",), "sample_percent": 25,
+                }))
+
     def test_adapter_builds_existing_pipeline_config(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -380,7 +400,7 @@ class PopulationTestingAdapterTests(unittest.TestCase):
             self.assertEqual(config.input_file, source)
             self.assertEqual(config.output_file, output)
             self.assertEqual(config.sample_fraction, 0.3)
-            self.assertEqual(config.staff_names, ("Analyst One", "Analyst Two"))
+            self.assertEqual(config.staff_names, ("Analyst One", "Analyst Two", "Additional Accounts"))
             self.assertEqual(result.output_path, output)
 
     def test_adapter_refuses_to_overwrite_source(self) -> None:

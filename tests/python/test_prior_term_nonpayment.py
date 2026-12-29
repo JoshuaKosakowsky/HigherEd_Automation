@@ -50,8 +50,7 @@ class PriorTermNonpaymentTests(unittest.TestCase):
         self.db.execute("ATTACH DATABASE ':memory:' AS saturn")
         self.db.execute("ATTACH DATABASE ':memory:' AS taismgr")
         self.db.executescript(SCHEMA)
-        self.db.create_function("REGEXP", 2, lambda pattern, value: bool(re.search(pattern, value)))
-        self.db.create_function("LPAD", 3, lambda value, size, fill: value.rjust(size, fill))
+        self.db.create_function("REGEXP", 2, lambda pattern, value: bool(re.search(pattern, value or "")))
         self.db.create_function("GREATEST", 2, max)
         self.db.create_aggregate("SORTED_CODES", 1, SortedCodes)
 
@@ -67,7 +66,7 @@ class PriorTermNonpaymentTests(unittest.TestCase):
 
     def run_sql(self, sql):
         # Adapt PostgreSQL functions and the clock while executing the report itself.
-        sql = sql.replace("registration_term ~", "registration_term REGEXP")
+        sql = sql.replace(" ~ ", " REGEXP ")
         sql = sql.replace("CURRENT_DATE", "'2099-08-01'")
         sql = re.sub(r"CAST\((h\.sprhold_(?:from|to)_date) AS date\)", r"date(\1)", sql)
         sql = re.sub(r"STRING_AGG\(DISTINCT UPPER\(TRIM\(h\.sprhold_hldd_code\)\), ', '\s*"
@@ -106,28 +105,64 @@ class PriorTermNonpaymentTests(unittest.TestCase):
         row = report.iloc[0]
         self.assertEqual(row["Registration Term"], "209980")
         self.assertEqual(row["Registered Sections"], 2)
-        self.assertEqual(row["Prior Spring Balance"], 40)
-        self.assertEqual(row["Prior Summer Balance"], 25)
-        self.assertIsNone(row["Prior Fall Balance"])
-        self.assertEqual(row["Prior Balance Owed"], 65)
+        self.assertEqual(row["Current Charges"], 95)
+        self.assertEqual(row["Past Charges"], 160)
         self.assertEqual(row["Unapplied Payment Found"], "No")
 
-    def test_spring_crosses_calendar_year_and_checks_only_prior_fall(self):
-        self.register(1, term="210010")
-        self.transaction(1, "209980", 0.01)
-        self.transaction(1, "209955", 75)
-        self.transaction(1, "210010", 50)
-        self.transaction(1, "210080", 60)
-        self.register(2, term="210010")
-        self.transaction(2, "209955", 10)
-        self.assertEqual(self.report("210010")[["CWID", "Prior Fall Balance", "Prior Balance Owed"]]
-                         .values.tolist(), [["TEST-1", 0.01, 0.01]])
+    def test_spring_requires_old_debt_regardless_of_current_or_future_charges(self):
+        for pidm in range(1, 6):
+            self.register(pidm, term="202710")
+        for pidm in (1, 2, 3, 4):
+            self.transaction(pidm, "202710", 500, amount=600)
+        self.transaction(1, "202680", 0)
+        self.transaction(1, "202755", 300)
+        self.transaction(2, "202680", 80)
+        self.transaction(3, "201080", 25)
+        self.transaction(4, "201080", 10)
+        self.transaction(4, "202680", 50)
+        self.transaction(4, "202780", 400)
+        self.transaction(5, "202655", 0.01)
+        self.register(6, term="202680")
+        self.transaction(6, "201080", 100)
 
-    def test_holds_and_unapplied_credits_never_remove_a_candidate(self):
+        report = self.report("202710")
+        self.assertEqual(report[["CWID", "Current Charges", "Past Charges"]].values.tolist(), [
+            ["TEST-2", 500, 80], ["TEST-4", 500, 60], ["TEST-3", 500, 25], ["TEST-5", 0, 0.01],
+        ])
+
+    def test_zero_and_negative_posted_balances_override_open_prior_charges(self):
+        for pidm, payment in ((1, 100), (2, 101), (3, 99.99)):
+            self.register(pidm)
+            self.transaction(pidm, "201080", 100)
+            self.transaction(pidm, "210010", -payment, "PAYMENT", payment)
+        self.register(4)
+        self.transaction(4, "209910", None)
+        self.transaction(4, "209980", -100, "PAYMENT", 100)
+        self.register(5)
+        self.transaction(5, "209955", 100)
+        self.transaction(5, "209980", -100, "PAYMENT", 100)
+        self.transaction(5, "209980", 0, "PAYMENT", -10)
+
+        report = self.report()
+        self.assertEqual(report["CWID"].tolist(), ["TEST-3", "TEST-5"])
+        self.assertEqual(report["Past Charges"].tolist(), [100, 100])
+        self.assertEqual(report["Unapplied Payment Found"].tolist(), ["Yes", "Yes"])
+
+    def test_undated_postings_count_only_toward_the_account_net(self):
+        for pidm, term in enumerate(("000000", None, "100", "20XX80"), start=1):
+            self.register(pidm)
+            self.transaction(pidm, term, 100)
+        self.register(5)
+        self.transaction(5, "201080", 100)
+        self.transaction(5, None, -100, "PAYMENT", 100)
+        self.assertTrue(self.report().empty)
+
+    def test_holds_and_unapplied_credits_flagged_on_positive_accounts(self):
         for pidm in (1, 2):
             self.register(pidm)
             self.transaction(pidm, "209955", 100)
         self.transaction(1, "209980", -100, "PAYMENT")
+        self.transaction(1, "209980", 50, amount=50)
         self.db.executemany("INSERT INTO saturn.sprhold VALUES (1, ?, ?, ?)", [
             ("PP", "2099-07-01", "2099-08-02"),
             (" pp ", "2099-07-01", "2099-08-02"),
@@ -140,8 +175,8 @@ class PriorTermNonpaymentTests(unittest.TestCase):
         report = self.report().set_index("CWID")
         self.assertEqual(report.loc["TEST-1", "Active Holds"], "AU, CO, PP")
         self.assertIsNone(report.loc["TEST-2", "Active Holds"])
-        self.assertEqual(report["Prior Balance Owed"].tolist(), [100, 100])
-        self.assertEqual(report.loc["TEST-1", "Prior Spring Balance"], 0)
+        self.assertEqual(report["Past Charges"].tolist(), [100, 100])
+        self.assertEqual(report.loc["TEST-1", "Current Charges"], 50)
         self.assertEqual(report.loc["TEST-1", "Unapplied Payment Found"], "Yes")
         self.assertIn("Verify unapplied payments", report.loc["TEST-1", "Review Notes"])
 
@@ -155,11 +190,23 @@ class PriorTermNonpaymentTests(unittest.TestCase):
         self.transaction(2, "209910", 50, "UNKNOWN")
         report = self.report().set_index("CWID")
         self.assertEqual(report.index.tolist(), ["TEST-1", None])
-        self.assertTrue(report["Prior Balance Owed"].isna().all())
-        self.assertTrue(report["Prior Spring Balance"].isna().all())
-        self.assertEqual(report.loc["TEST-1", "Prior Summer Balance"], 25)
+        self.assertTrue(report["Past Charges"].isna().all())
+        self.assertEqual(report["Current Charges"].tolist(), [0, 0])
         self.assertTrue(all("Incomplete prior-term balance" in note for note in report["Review Notes"]))
         self.assertTrue(all("Missing or duplicate current identity" in note for note in report["Review Notes"]))
+
+    def test_incomplete_current_or_net_balance_does_not_establish_prior_debt(self):
+        for pidm in (1, 2):
+            self.register(pidm)
+            self.transaction(pidm, "209980", None)
+            self.transaction(pidm, "210010", 0, amount=None)
+        self.transaction(1, "201080", 70)
+        report = self.report()
+        self.assertEqual(report["CWID"].tolist(), ["TEST-1"])
+        self.assertEqual(report.loc[0, "Past Charges"], 70)
+        self.assertIsNone(report.loc[0, "Current Charges"])
+        self.assertIn("Incomplete current-term balance", report.loc[0, "Review Notes"])
+        self.assertIn("Incomplete all-term account balance", report.loc[0, "Review Notes"])
 
     def test_bad_terms_in_native_question_and_app(self):
         self.register(1)
@@ -174,6 +221,7 @@ class PriorTermNonpaymentTests(unittest.TestCase):
     def test_app_runs_shared_sql_and_refuses_an_incomplete_export(self):
         self.register(1)
         self.transaction(1, "209955", 25)
+        self.transaction(1, "209980", 40)
         with tempfile.TemporaryDirectory() as directory, patch(
             "app.gui.services.insights.get_shared_gui_access_path",
             return_value=Path(directory) / "access.json",
@@ -196,7 +244,10 @@ class PriorTermNonpaymentTests(unittest.TestCase):
             try:
                 headings, values = list(workbook.active.values)
                 self.assertNotIn("Report Row Count", headings)
-                self.assertEqual(dict(zip(headings, values))["Prior Balance Owed"], 25)
+                exported = dict(zip(headings, values))
+                self.assertEqual(exported["Current Charges"], 40)
+                self.assertEqual(exported["Past Charges"], 25)
+                self.assertIn('"Past Charges" DESC', QUERY.page_order)
             finally:
                 workbook.close()
 

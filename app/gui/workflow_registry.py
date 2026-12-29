@@ -15,7 +15,7 @@ from data_processing.population_testing.config import (
 )
 
 from app.gui.models import (
-    ParameterDefinition, ParameterKind, WorkflowContext, WorkflowDefinition,
+    ANNUAL_1098T, FEE_ASSESSMENT, ParameterDefinition, ParameterKind, WorkflowContext, WorkflowDefinition,
     WorkflowMode, WorkflowResult, WorkflowRunner,
 )
 from shared.banner.term import get_banner_term
@@ -34,6 +34,11 @@ def _current_term_code() -> str:
 
 def _previous_month_end() -> date:
     return date.today().replace(day=1) - timedelta(days=1)
+
+
+def _review_tax_year() -> int:
+    today = date.today()
+    return today.year - (today.month < 9)
 
 
 def _last_completed_fiscal_year() -> str:
@@ -87,11 +92,77 @@ def _defer_runner(service: str, function: str) -> WorkflowRunner:
     return run
 
 
+POPULATION_ASSIGNMENT_INPUTS = (
+    ParameterDefinition(
+        key="sample_percent", label="Sample percentage (%)", kind=ParameterKind.PERCENT,
+        default=DEFAULT_SAMPLE_FRACTION * 100, minimum=0.01, maximum=100, required=False,
+        help_text="Clear the percentage to use only the student count.",
+    ),
+    ParameterDefinition(
+        key="students_per_environment", label="Students per employee in each environment",
+        kind=ParameterKind.INTEGER, minimum=1, required=False,
+        help_text="100 means 100 TEST and 100 PROD per employee. Enter at least one size. "
+                  "If both are filled, the larger sample wins.",
+    ),
+    ParameterDefinition(
+        key="staff_names", label="Staff receiving assignments", kind=ParameterKind.NAME_LIST,
+        default=DEFAULT_STAFF_NAMES,
+        help_text="One employee per line. The app adds one Additional Accounts pool split across TEST and PROD.",
+    ),
+)
+
+
+POPULATION_INPUTS = {
+    FEE_ASSESSMENT: (
+        ParameterDefinition(
+            key="input_file",
+            label="Source workbook",
+            kind=ParameterKind.INPUT_FILE,
+            default=PROJECT_ROOT / DEFAULT_INPUT_FILE,
+            help_text="Use the AR - Testing Population workbook for one semester.",
+            file_types=(
+                ("Excel workbooks", "*.xlsx *.xlsm"),
+                ("All files", "*.*"),
+            ),
+            default_extension=".xlsx",
+        ),
+        ParameterDefinition(
+            key="output_file",
+            label="Save result as",
+            kind=ParameterKind.OUTPUT_FILE,
+            default=PROJECT_ROOT / DEFAULT_OUTPUT_FILE,
+            help_text="A new formatted workbook will be written here.",
+            file_types=(("Excel workbook", "*.xlsx"),),
+            default_extension=".xlsx",
+        ),
+        *POPULATION_ASSIGNMENT_INPUTS,
+    ),
+    ANNUAL_1098T: (
+        ParameterDefinition(key="input_file", label="Annual Tableau workbook",
+            kind=ParameterKind.INPUT_FILE, file_types=(("Excel workbooks", "*.xlsx *.xlsm"),),
+            help_text="Use AR - Testing Population with Spring, Summer and Fall on the first sheet."),
+        ParameterDefinition(key="tax_year", label="Calendar tax year", kind=ParameterKind.INTEGER,
+            minimum=1900, maximum=9998, default_factory=_review_tax_year,
+            help_text="Only the latest enrollment for each CWID in this year is used."),
+        *POPULATION_ASSIGNMENT_INPUTS,
+        ParameterDefinition(key="output_file", label="Save 1098-T sample as",
+            kind=ParameterKind.OUTPUT_FILE, file_types=(("Excel workbook", "*.xlsx"),),
+            default_extension=".xlsx", help_text="Choose a new .xlsx file in an approved folder."),
+    ),
+}
+
+
+TESTING_TYPE = ParameterDefinition(
+    key="testing_type", label="Testing type", kind=ParameterKind.CHOICE,
+    choices=tuple(POPULATION_INPUTS), default=FEE_ASSESSMENT,
+)
+
+
 WORKFLOWS: tuple[WorkflowDefinition, ...] = (
     WorkflowDefinition(
         workflow_id="write_off_activity", name="Write-Off Activity Review",
         description="Look up the latest TSAAREV Transaction Date across all charges and payments for each uploaded CWID. Review eligibility separately.",
-        category="Accounts Receivable",
+        category="Accounts Receivable", primary_role="Collections",
         runner=_defer_runner("write_off_activity", "run_write_off_activity"),
         administrator_only=True, cancellable=True,
         supported_modes=(WorkflowMode.TEST, WorkflowMode.PRODUCTION),
@@ -106,9 +177,29 @@ WORKFLOWS: tuple[WorkflowDefinition, ...] = (
         ),
     ),
     WorkflowDefinition(
+        workflow_id="tax_1098t", name="1098-T Reconciliation",
+        description="Compare TSAAREV activity to TSATAXN Boxes 1, 4, 5 and 6. Review carryover and transaction details by CWID.",
+        category="Accounts Receivable", primary_role="Assistant Bursar",
+        runner=_defer_runner("tax_1098t", "run_tax_1098t"),
+        administrator_only=True, cancellable=True,
+        supported_modes=(WorkflowMode.TEST, WorkflowMode.PRODUCTION),
+        production_warning="Reads the listed accounts and tax records in PROD Insights. No Banner records are changed.",
+        parameters=(
+            ParameterDefinition(key="cwid_file", label="CWID list", kind=ParameterKind.INPUT_FILE,
+                file_types=(("Excel workbooks", "*.xlsx *.xlsm"),),
+                help_text="Use column A on the first worksheet, with an optional CWID header. Paste values and store leading zeros as text."),
+            ParameterDefinition(key="tax_year", label="Calendar tax year", kind=ParameterKind.INTEGER,
+                minimum=1900, maximum=9998, default_factory=_review_tax_year,
+                help_text="Defaults to the previous year through August and the current year from September. Transactions use January through December."),
+            ParameterDefinition(key="output_file", label="Save reconciliation as", kind=ParameterKind.OUTPUT_FILE,
+                file_types=(("Excel workbook", "*.xlsx"),), default_extension=".xlsx",
+                help_text="Choose a new .xlsx file in an approved folder for student account data."),
+        ),
+    ),
+    WorkflowDefinition(
         workflow_id="csmf_loans", name="CSMF Recon",
         description="Build Foundation journal drafts, loan worksheets, Current Period Activity, and Current FY Activity.",
-        category="Accounts Receivable", cancellable=True,
+        category="Accounts Receivable", primary_role="Assistant Bursar", cancellable=True,
         runner=_defer_runner("csmf_loans", "run_csmf_loans"),
         parameters=(
             ParameterDefinition(key="run_option", label="Current Period Activity", kind=ParameterKind.CHOICE,
@@ -133,7 +224,7 @@ WORKFLOWS: tuple[WorkflowDefinition, ...] = (
     WorkflowDefinition(
         workflow_id="refresh_detail_codes", name="Refresh Banner Detail Codes",
         description="Refresh the shared charge/payment classifications and categories used by Historical Trends directly from Banner. Validates the complete result before replacing the shared reference.",
-        category="Accounts Receivable",
+        category="Accounts Receivable", primary_role="Office",
         runner=_defer_runner("trends", "run_refresh_detail_codes"),
         administrator_only=True,
         supported_modes=(WorkflowMode.PRODUCTION,),
@@ -142,7 +233,7 @@ WORKFLOWS: tuple[WorkflowDefinition, ...] = (
     WorkflowDefinition(
         workflow_id="trends", name="Historical Trends",
         description="Analyze annual TGIACCD uploads or extract Banner activity by fiscal year (July–June Feed Dates) from PROD Insights in checked pages. Creates the existing analysis workbook; SQL runs also keep annual source CSVs. SQL balances are current replicated balances.",
-        category="Accounts Receivable",
+        category="Accounts Receivable", primary_role="Office",
         runner=_defer_runner("trends", "run_trends"),
         administrator_only=True, cancellable=True,
         production_warning="Reads all account transactions for the selected fiscal years from PROD Insights and saves annual source files and an analysis workbook. No Banner records are changed. Balances are current, not historical year-end snapshots.",
@@ -167,7 +258,7 @@ WORKFLOWS: tuple[WorkflowDefinition, ...] = (
     WorkflowDefinition(
         workflow_id="canadian_tax", name="Canadian TL11A Review",
         description="Reconciles tuition paid from Insights, includes scholarships, checks course dates and converts USD to CAD using the published annual rate. Saves a review workbook and audit data.",
-        category="Accounts Receivable",
+        category="Accounts Receivable", primary_role="Assistant Bursar",
         runner=_defer_runner("canadian_tax", "run_canadian_tax"),
         administrator_only=True, cancellable=True,
         supported_modes=(WorkflowMode.TEST, WorkflowMode.PRODUCTION),
@@ -185,53 +276,10 @@ WORKFLOWS: tuple[WorkflowDefinition, ...] = (
     WorkflowDefinition(
         workflow_id="population_testing",
         name="Student Testing Population",
-        description=(
-            "Creates testing samples, staff assignments, and TEST/PROD "
-            "assignments from the student population workbook."
-        ),
-        category="Testing",
+        description="Create a Fee Assessment or 1098-T sample and assign students to staff for TEST and PROD.",
+        category="Testing", primary_role="Bursar",
         runner=_defer_runner("population_testing", "run_population_testing"),
-        parameters=(
-            ParameterDefinition(
-                key="input_file",
-                label="Source workbook",
-                kind=ParameterKind.INPUT_FILE,
-                default=PROJECT_ROOT / DEFAULT_INPUT_FILE,
-                help_text=(
-                    "Enter a path, browse, or drop the population workbook here."
-                ),
-                file_types=(
-                    ("Excel workbooks", "*.xlsx *.xlsm"),
-                    ("All files", "*.*"),
-                ),
-                default_extension=".xlsx",
-            ),
-            ParameterDefinition(
-                key="output_file",
-                label="Save result as",
-                kind=ParameterKind.OUTPUT_FILE,
-                default=PROJECT_ROOT / DEFAULT_OUTPUT_FILE,
-                help_text="A new formatted workbook will be written here.",
-                file_types=(("Excel workbook", "*.xlsx"),),
-                default_extension=".xlsx",
-            ),
-            ParameterDefinition(
-                key="sample_percent",
-                label="Sample from each standard group (%)",
-                kind=ParameterKind.PERCENT,
-                default=DEFAULT_SAMPLE_FRACTION * 100,
-                help_text="Graduate Online students are always included.",
-                minimum=0.01,
-                maximum=100,
-            ),
-            ParameterDefinition(
-                key="staff_names",
-                label="Staff receiving assignments",
-                kind=ParameterKind.NAME_LIST,
-                default=DEFAULT_STAFF_NAMES,
-                help_text="Enter one unique name per line.",
-            ),
-        ),
+        parameters=(TESTING_TYPE, *POPULATION_INPUTS[TESTING_TYPE.default]),
     ),
     WorkflowDefinition(
         workflow_id="refund_review",
@@ -240,7 +288,7 @@ WORKFLOWS: tuple[WorkflowDefinition, ...] = (
             "Creates a refund review workbook from downloaded files, batched Insights extracts, "
             "or the standalone Refund Review SQL backup."
         ),
-        category="Accounts Receivable",
+        category="Accounts Receivable", primary_role="Assistant Bursar",
         runner=_defer_runner("refunds", "run_refund_review"),
         cancellable=True,
         administrator_only=True,
@@ -320,7 +368,7 @@ WORKFLOWS: tuple[WorkflowDefinition, ...] = (
             "After completing TSPLOAD in Banner, use step 2 to confirm successful "
             "transaction loading and archive the pending local and remote files."
         ),
-        category="Payments",
+        category="Payments", primary_role="Assistant Bursar",
         runner=_defer_runner("textbook_brokers", "run_textbook_brokers"),
         parameters=(
             ParameterDefinition(
@@ -333,9 +381,10 @@ WORKFLOWS: tuple[WorkflowDefinition, ...] = (
         ),
     ),
     WorkflowDefinition(
-        workflow_id="check_scan_review", name="Check Scan Review", category="Cashier Tools",
+        workflow_id="check_scan_review", name="Check Scan Review",
+        category="Cashier Tools", primary_role="Cashier",
         description="Review incoming PaperCut PDFs, adjust MICR and signature redactions, "
-                    "and save an approved test copy under Documents / Tests.",
+                    "and save approved copies to CASHNet or the PaperCut Redacted folder.",
         runner=_defer_runner("check_scanning", "run_check_scanning"),
     ),
     WorkflowDefinition(
@@ -348,13 +397,13 @@ WORKFLOWS: tuple[WorkflowDefinition, ...] = (
             "reports ask for confirmation before filing. Run this on the cashier's "
             "own computer and login, not an administrator's account."
         ),
-        category="Cashier Tools",
+        category="Cashier Tools", primary_role="Cashier",
         runner=_defer_runner("report_watcher", "run_setup_report_watcher"),
     ),
     WorkflowDefinition(
         workflow_id="textbook_recon_manual", name="Textbook Recon",
         description="Match the monthly Brokers workbook to Banner FRST and BOOK charges.",
-        category="Accounts Receivable",
+        category="Accounts Receivable", primary_role="Assistant Bursar",
         runner=_defer_runner("textbook_recon", "run_recon"),
         production_warning="Run SQL reads production student account transactions from Insights and saves a recon workbook.",
         parameters=(
@@ -389,7 +438,7 @@ WORKFLOWS: tuple[WorkflowDefinition, ...] = (
     WorkflowDefinition(
         workflow_id="wf_mines_balance_recon", name="W&F - Banner Recon",
         description="Compare the combined Banner collections report with W&F principal amounts and returned accounts. Unisa verification files are omitted.",
-        category="Accounts Receivable",
+        category="Accounts Receivable", primary_role="Collections",
         runner=_defer_runner("wf_mines_balance_recon", "run_wf_mines_balance_recon"),
         cancellable=True,
         production_warning="Reads the combined collections report from PROD Insights. W&F files must still be uploaded. Saves a reconciliation workbook without changing either system.",
@@ -409,7 +458,7 @@ WORKFLOWS: tuple[WorkflowDefinition, ...] = (
     WorkflowDefinition(
         workflow_id="graduate_contract_recon", name="1305 Graduate Contract Recon",
         description="Reconcile Workday 1305 activity to Banner feed documents and student detail. Creates a combined activity view and keeps the financial source rows.",
-        category="Accounts Receivable",
+        category="Accounts Receivable", primary_role="Grad Contracts",
         runner=_defer_runner("graduate_contract_recon", "run_graduate_contract_recon"),
         cancellable=True,
         production_warning="Reads Banner activity from PROD Insights. Workday must still be uploaded. Saves a review workbook without changing either system.",

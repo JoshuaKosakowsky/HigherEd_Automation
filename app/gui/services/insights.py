@@ -18,16 +18,19 @@ from shared.insights.banner_activity import (
     BannerActivityParameters, BannerDetailCodeParameters, extract_banner_activity,
 )
 from shared.insights.browser_auth import InsightsBrowserAuthenticationError
-from shared.insights.client import InsightsAPIError
+from shared.insights.client import InsightsAPIError, InsightsClient
 from shared.insights.config import InsightsConfigurationError, load_department_profiles
-from shared.insights.query_catalog import get_query
-from shared.insights.paged_report import extract_paged_report
-from shared.insights.report_results import checked_report_result, prepare_excel_dates as _prepare_excel_dates
+from shared.insights.query_catalog import InsightsQuery, get_query
+from shared.insights.paged_report import extract_ordered_report, extract_paged_report
+from shared.insights.report_results import (
+    InsightsReportResultError, checked_report_result, prepare_excel_dates as _prepare_excel_dates,
+)
 from shared.insights.session_auth import (
     InsightsSessionError, build_authenticated_client, clear_cached_session,
 )
 from shared.insights.session_cache import DailyInsightsSessionCache, InsightsCredentialError
 from shared.mines_paths import get_shared_gui_access_path
+from shared.progress import ProgressReporter
 from shared.workflow_logging import report_log_context
 
 
@@ -37,6 +40,30 @@ EXCEL_MAX_DATA_ROWS = 1_048_575
 
 def _login_required() -> str:
     raise InsightsSessionError("Sign-in is required. Click Connect and sign in.")
+
+
+def _read_report(
+    client: InsightsClient, query: InsightsQuery, sql: str, progress: ProgressReporter | None,
+) -> pd.DataFrame:
+    """Use native completeness checks when available, adding them for plain SQL."""
+    count = query.result_count_column
+    if count is None:
+        return extract_ordered_report(client, sql, order_by=query.page_order, progress=progress)
+    if query.paged_report:
+        result = extract_paged_report(client, sql, count_column=count, progress=progress)
+        return checked_report_result(result, count)
+
+    result = client.run_sql(sql) if query.term_variable else client.run_sql_file(query.sql_path)
+    try:
+        return checked_report_result(result, count)
+    except InsightsReportResultError as error:
+        if error.reason != "incomplete":
+            raise
+        # Restart at row one so every page uses the same ordering for ties.
+        return extract_ordered_report(
+            client, sql, order_by=query.page_order, count_column=count,
+            expected_rows=error.expected_rows, progress=progress,
+        )
 
 
 def _export_query(dataframe: pd.DataFrame, output_path: Path) -> None:
@@ -163,15 +190,8 @@ def run_insights_connection(context: WorkflowContext) -> WorkflowResult:
                     result = extract_all_date_activity(
                         client, detail_codes, sql_template=query.sql_path.read_text(encoding='utf-8'),
                     )
-                elif query.paged_report:
-                    result = extract_paged_report(client, rendered_sql, progress=context.progress)
                 else:
-                    result = (
-                        client.run_sql(rendered_sql)
-                        if query.term_variable else client.run_sql_file(query.sql_path)
-                    )
-                if query.result_count_column is not None and detail_codes is None:
-                    result = checked_report_result(result, query.result_count_column)
+                    result = _read_report(client, query, rendered_sql, context.progress)
                 if query.include_environment:
                     result.insert(0, "Environment", settings.environment)
                 _export_query(result, output_path)

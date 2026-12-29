@@ -55,50 +55,64 @@ with a CO hold. For a due-date-based amount and CO exclusion, see the separate
 
 ## Prior-term nonpayment review
 
-From **0.33.0**, [`prior_term_nonpayment.sql`](prior_term_nonpayment.sql) returns
-one row per student actively registered in the selected Spring or Fall term
-with a positive balance in a covered prior term or an incomplete covered-term
-balance. It uses the registration and financial records available at run time.
+Use [`prior_term_nonpayment.sql`](prior_term_nonpayment.sql) to review active
+registrations for possible nonpayment drops. Enter the Spring (`YYYY10`) or
+Fall (`YYYY80`) semester being reviewed, even if it has not started. The report
+uses the latest available registration and payment data. It does not drop
+students or update Banner.
 
-| Registration term | Prior charge terms checked | Example |
-| --- | --- | --- |
-| Fall (`YYYY80`) | Spring and Summer of the same year | `202680` checks `202610` and `202655` |
-| Spring (`YYYY10`) | Fall of the preceding year | `202710` checks `202680` |
+The original [issue #57](https://github.com/JoshuaKosakowsky/HigherEd_Automation/issues/57)
+and [PR #48](https://github.com/JoshuaKosakowsky/HigherEd_Automation/pull/48)
+describe the earlier seasonal limits. This review now checks **every earlier
+term** because unpaid charges can survive several registration cycles. The
+two columns below replace the seasonal balances and `Prior Balance Owed`.
 
-Active registration means at least one `SFRSTCR` course with
-`STVRSTS_INCL_SECT_ENRL = Y`. The section count uses distinct CRNs and includes
-zero-credit registrations. Waitlisted, dropped, and withdrawn sections are
-excluded when Banner flags those statuses as excluded from section enrollment. Summer
-is a debt term for Fall and is outside the supported registration terms.
+- **Current Charges** shows the remaining charges for the selected semester.
+  This amount can be zero. Current charges alone never qualify a student.
+- **Past Charges** totals remaining charges from all earlier six-digit Banner
+  terms, including summers. Future charges are excluded from both columns.
+  An undated posting, such as `000000`, cannot establish prior debt.
 
-Each prior balance sums the signed remaining `TBRACCD_BALANCE` for charge
-detail types (`TBBDETC_TYPE_IND = C`) within that source term, rounds to cents,
-and floors credits at zero. Banner's charge balance already reflects payments
-applied to the charge, including payments posted in a different term. Applying
-an unapplied payment is a separate Banner operation. `Unapplied Payment Found`
-flags any known payment row with a negative remaining balance, in any term, for
-manual review. The report screens any positive cent balance and uses no separate
-due-date, aid, sponsorship, payment-plan, or hold exception filter.
+Active registration requires at least one `SFRSTCR` course with
+`STVRSTS_INCL_SECT_ENRL = Y`. Count distinct CRNs, including zero-credit
+registrations. A waitlisted, dropped or withdrawn section does not count
+when Banner excludes its status from section enrollment.
 
-An in-scope term with no debt displays zero. An out-of-scope term displays
-blank. Missing charge balances or unknown or duplicate detail-code definitions
-leave the affected amount and `Prior Balance Owed` blank and add a review note.
-The other term's known amount remains visible. Otherwise the total is the sum
-of the covered amounts owed. Missing or duplicate current identities are marked
-for review. The report lists distinct `SPRHOLD` codes active on the database's
-current date. A hold must have started (or have a blank start) and end strictly
-after today. A blank end date leaves the hold out of this list. All students meeting
-the registration and balance rules remain eligible for the report regardless
-of which holds they have. Hold codes are context for staff review.
+For each source term, sum signed remaining `TBRACCD_BALANCE` on charges
+(`TBBDETC_TYPE_IND = C`), round to cents and floor credits at zero. Applied
+payments already reduce the original charge, even if posted to another term.
+A negative remaining payment balance in any term sets `Unapplied Payment Found`
+for manual review. The report does not assign that payment to a charge.
 
-| Synthetic example | Expected result |
+A student must have positive **Past Charges** and a positive **all-term net
+account balance** when both are known. This separate account check prevents
+a fully offset account from appearing because an old charge is still open.
+It sums posted `TBRACCD_AMOUNT` for charges minus payments across all activity,
+including future and undated postings, preserving reversals and rounding the
+result to cents. A known zero or negative account balance always excludes
+the student. A known zero past balance also excludes them.
+
+Missing charge balances or ambiguous detail codes leave the affected charge
+column blank. A missing posted amount or unknown or duplicate classification
+makes the account net uncertain. When either eligibility amount is unknown and
+the other does not rule out the student, keep the row with **Review Notes**.
+Verify these rows in Banner before any drop decision. The notes also flag
+incomplete current charges and missing or duplicate current identities.
+
+Active holds are context only. The report lists distinct `SPRHOLD` codes with
+a start date through today or blank and an end date strictly after today.
+There are no separate due-date, hold, aid, sponsorship or payment-plan exclusions.
+
+| Synthetic case for registration in `202710` | Result |
 | --- | --- |
-| Fall registration, $100 Spring charge with $60 applied and $25 Summer debt | One row with $40 Spring, $25 Summer, and $65 total |
-| Fall registration, $100 Summer charge fully paid from a Fall payment | No candidate from that charge |
-| Fall registration, $100 open Summer charge and a $100 unapplied credit posted in Fall | $100 Summer and an unapplied-payment review note |
-| Spring registration, $50 prior Fall and $30 prior Summer | $50 Fall only |
-| Waitlisted sections only, or an active registration with only target-term debt | No candidate |
-| Active registration, prior-term balance missing, active PP and AU holds | Blank total with a review note and both hold codes |
+| $500 current, no prior debt, $300 future | Excluded |
+| $500 current, $25 from `201080` | $500 current and $25 past |
+| $500 current, $50 from `202680` and $10 from `201080` | $500 current and $60 past |
+| No current charges, $0.01 from `202655` | $0 current and $0.01 past |
+| $100 open from `202680`, $100 unapplied payment, nothing else | Excluded because the net is zero |
+| Same $100 charge and payment plus $50 current | $50 current and $100 past with a payment warning |
+| Missing prior charge balance, positive account net | Blank past amount and a review note |
+| Waitlist only, $100 prior debt | Excluded |
 
 ### Publish in Insights
 
@@ -106,7 +120,7 @@ of which holds they have. Hold codes are context for staff review.
    [`validate_hold_schema.sql`](validate_hold_schema.sql). Confirm the report's
    `SFRSTCR`, `STVRSTS`, `TBRACCD`, `TBBDETC`, `SPRIDEN`, and `SPRHOLD` columns
    are `FOUND`. Use the same database for the report.
-2. Create a new native SQL question and paste the entire
+2. Create a native SQL question or update the existing saved question with the entire
    [`prior_term_nonpayment.sql`](prior_term_nonpayment.sql) file. Keep the
    `{{registration_term}}` placeholder unquoted in the SQL editor.
 3. In the Variables panel, set `registration_term` to **Text**, use an input
@@ -133,8 +147,8 @@ Open **Connections → Holds — Prior-term nonpayment review**, choose **TEST**
 or **PROD**, enter the six-digit Spring or Fall Banner term, and select **Run
 selected query and save Excel**. This is an administrator export. The app
 runs the repository SQL directly and checks the result count before saving a new
-workbook. It removes the count column from the workbook. A capped result fails
-before export. Publishing the Insights question is independent of app setup.
+workbook. It retries capped results in ordered pages and removes the count
+column before saving. Publishing the Insights question is independent of app setup.
 
 ## Term balances > 0 and no AU hold
 
@@ -146,6 +160,47 @@ blank 1.5% fee-inclusive projections. PP accounts remain included; unknown
 financial data remains visible as review exceptions. The app uses the existing
 administrator Connections picker and complete-result workbook export.
 See [rules, synthetic examples and first-run checks](term_balances_no_au_README.md).
+
+## In-house collections
+
+Run [`in_house_collections.sql`](in_house_collections.sql) as a standalone
+Banner Insights question with no parameters. It returns one row per student
+account when **at least one of the three displayed terms is positive** and
+**the full account balance is positive** after rounding to cents. A credit
+outside the window can completely offset a displayed debt.
+
+- The database date selects the current Mines term and the previous two,
+  including Summer, using the [Mines calendar](../../../config/institutions/mines/banner_terms.json).
+  Each term code appears next to its balance, oldest first. December 2026
+  shows `202610`, `202655`, `202680`. January 2027 shows `202655`, `202680`, `202710`.
+- As in the [outreach report](https://github.com/JoshuaKosakowsky/HigherEd_Automation/issues/59),
+  any student history qualifies, including former students. Any `CO` hold
+  record excludes the student, regardless of dates. Other holds, registration
+  and charge due dates do not restrict this list.
+- Each term uses [posted charges minus payments](term_balances_no_au_README.md#financial-rules-and-cross-term-review)
+  with reversal signs preserved. No activity displays zero. Credits remain
+  negative in their posted terms. **Account Balance** uses all postings,
+  including older and future terms, summed before rounding. A missing amount
+  or missing, duplicate or unknown detail type excludes the account because
+  its balance cannot be verified.
+- Review payment application in Banner before outreach. The term columns
+  show where activity posted and do not allocate a credit to a specific debt.
+  Use **Account Balance** for the net amount owed across all terms.
+- [Preferred contacts](#past-due-amount-and-contacts) are optional. If there
+  is no unique current identity with an ID, identity and contact fields stay
+  blank. **Comments** starts blank in each export. Notes entered in Excel
+  stay in that workbook.
+
+| Synthetic example for a December run | Result |
+| --- | --- |
+| Fall charge of $100, prior-year credit of $100 or more | Excluded because the account is paid or in credit |
+| Fall charge of $100, prior-year credit of $75 | Included with $100 in Fall and $25 overall |
+| Spring credit of $60, Summer charge of $10, next Spring charge of $200 | Included with $10 in Summer and $150 overall |
+| Debt only in next Spring | Excluded because none of the displayed terms is positive |
+| Positive Fall and account balances, expired CO hold | Excluded because of CO history |
+
+Before first use, run [the schema check](validate_hold_schema.sql) and compare
+fully offset and partially offset accounts with Banner in TEST.
 
 ## Collections demographic and academic profile
 
@@ -236,6 +291,41 @@ SOAHOLD, including duplicates, paid accounts and blanks. Confirm unique current
 identities and detail-code definitions. Insights replication delay still applies.
 The existing delinquency outreach report's any-CO exclusion is unchanged.
 
+## TSAACCT delinquency codes and current balances
+
+Run [`tsaacct_delinquency_balances.sql`](tsaacct_delinquency_balances.sql) as a
+native Banner Insights question with no parameters. The AR Analyst / Collections
+Specialist can review every nonblank TSAACCT delinquency code alongside the
+account's current net balance ([#92](https://github.com/JoshuaKosakowsky/HigherEd_Automation/issues/92)).
+The query reads `TAISMGR.TBBACCT.TBBACCT_DELI_CODE`, the same field used for
+[RH](#rh-delinquency-review). It includes new codes automatically. Student
+history, enrollment, dates, other holds and balance sign do not limit the list.
+
+Each row shows **CWID**, **Last Name**, **First Name**, **Delinquency Code**
+and **Current Account Balance**. Codes are trimmed, uppercased and sorted by
+code, then name and CWID. Repeated copies of a code on one account collapse
+to one row. Different codes on the same account each show its full balance.
+Count that balance only once when totaling accounts. Identity fields stay
+blank if there is no unique current SPRIDEN record with a CWID.
+
+As in the [current-term report](#current-term-students-with-an-account-balance),
+the balance adds posted charges and subtracts payments across all terms,
+including future terms, preserving reversal signs and rounding to cents.
+No transactions, a missing amount or an unknown or duplicate detail-code
+classification leaves the balance blank. A zero shows a net zero balance.
+Use Banner to verify payment history, due dates and collection eligibility
+before taking action.
+
+| Synthetic example | Expected result |
+| --- | --- |
+| Null, empty or whitespace-only code | No row |
+| Both ` rh ` and `RH`, $100 charge and $100 payment in another term | One RH row with $0.00 |
+| New code Z1, $100 charge and $125 payment | Z1 with a $25.00 credit (−$25.00) |
+| Code Z2 with no transaction history | Z2 with a blank balance |
+
+Before first use, run [`validate_hold_schema.sql`](validate_hold_schema.sql)
+and compare sample codes and balances against Banner in TEST.
+
 ## RH delinquency review
 
 `rh_delinquency.sql` returns every student whose account has
@@ -278,8 +368,8 @@ and preserves existing files. No new workflow permissions are needed.
 
 The SQL includes `Report Row Count`, counting the full result before API caps.
 Compare this with exported rows when running in Insights. The app validates
-the count and removes that internal column from Excel. Incomplete results
-are rejected without saving; use an Insights export if the API caps the list.
+the count and removes that internal column from Excel. It retries capped
+results in ordered pages and rejects incomplete results without saving.
 An empty result means no qualifying students in the replicated data.
 
 ## Delinquent student accounts outreach

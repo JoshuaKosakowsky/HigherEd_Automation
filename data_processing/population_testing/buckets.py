@@ -5,6 +5,7 @@ import re
 import pandas as pd
 
 from .config import CREDIT_BANDS
+from .clean import graduate_online
 
 
 RESIDENCY_GROUPS = {
@@ -98,14 +99,7 @@ def assign_population_buckets(
     # RESIDENCY_BUCKET is used only for grouping.
     result["RESIDENCY_BUCKET"] = ""
 
-    result["IS_GRAD_ONLINE"] = (
-        result["Primary Program"]
-        .str.upper()
-        .str.startswith(
-            "X",
-            na=False,
-        )
-    )
+    result["IS_GRAD_ONLINE"] = graduate_online(result)
 
     online_mask = result[
         "IS_GRAD_ONLINE"

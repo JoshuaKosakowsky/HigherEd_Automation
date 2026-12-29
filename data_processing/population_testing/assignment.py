@@ -4,8 +4,7 @@ import hashlib
 
 import pandas as pd
 
-
-ADDITIONAL_ACCOUNTS = "Additional Accounts"
+from .config import ADDITIONAL_ACCOUNTS
 
 
 def _stable_seed(
@@ -99,12 +98,7 @@ def assign_testing_environments(
     staff_names: tuple[str, ...],
     random_seed: int,
 ) -> pd.DataFrame:
-    """
-    Split each regular staff member's assignments
-    approximately equally between TEST and PROD.
-
-    Additional Accounts assignments are always TEST.
-    """
+    """Split each tester and the backup pool evenly, giving odd extras to TEST."""
     result = assigned_df.copy()
 
     result["TESTING_ENVIRONMENT"] = ""
@@ -123,14 +117,6 @@ def assign_testing_environments(
         ]
 
         if staff_group.empty:
-            continue
-
-        if staff_name == ADDITIONAL_ACCOUNTS:
-            result.loc[
-                staff_group.index,
-                "TESTING_ENVIRONMENT",
-            ] = "TEST"
-
             continue
 
         shuffled = staff_group.sample(

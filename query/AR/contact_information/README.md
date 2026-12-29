@@ -66,9 +66,9 @@ contact types rather than repeating status/preference/activity metadata.
 1. Open **Connections**, select **PROD**, and connect using the existing sign-in.
 2. Choose **Contact — Student contact information** and export to a new `.xlsx`.
 
-The SQL and workbook contain only the seven identity/contact columns. There
-is no `Report Row Count` column or report-specific row-count completeness check.
-Use Insights export if API limits prevent returning the complete report.
+The standalone SQL and workbook contain only the seven identity/contact columns.
+The app adds a private row number and total for ordered paging, verifies the
+complete result, and removes both columns before saving.
 
 The existing `contact_lookup` query ID is preserved. TEST remains available
 with the same SQL; environment selection and export safeguards are unchanged.

@@ -2,8 +2,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import date
+from decimal import Decimal
 from pathlib import Path
-
 
 
 REQUIRED_COLUMNS = (
@@ -45,6 +45,8 @@ DEFAULT_OUTPUT_FILE = (
 
 DEFAULT_SAMPLE_FRACTION = 0.25
 
+ADDITIONAL_ACCOUNTS = "Additional Accounts"
+
 DEFAULT_STAFF_NAMES = (
     "Jenny",
     "Stanley",
@@ -55,7 +57,6 @@ DEFAULT_STAFF_NAMES = (
     "Sara",
     "Ashley",
     "Lacey",
-    "Additional Accounts",
 )
 
 DEFAULT_RANDOM_SEED = int(
@@ -150,34 +151,41 @@ CREDIT_BANDS = {
 }
 
 
+def sample_fraction_from_percent(percent: float | None) -> float | None:
+    """Avoid a floating-point division rounding an exact bucket quota up by one."""
+    return None if percent is None else float(Decimal(str(percent)) / 100)
+
+
 @dataclass(frozen=True)
 class PopulationTestingConfig:
     input_file: Path = DEFAULT_INPUT_FILE
     output_file: Path = DEFAULT_OUTPUT_FILE
     sheet_name: str | int = 0
-    sample_fraction: float = DEFAULT_SAMPLE_FRACTION
+    sample_fraction: float | None = DEFAULT_SAMPLE_FRACTION
     staff_names: tuple[str, ...] = DEFAULT_STAFF_NAMES
     random_seed: int = DEFAULT_RANDOM_SEED
+    tax_year: int | None = None
+    students_per_environment: int | None = None
 
     def __post_init__(self) -> None:
-        if not 0 <= self.sample_fraction <= 1:
-            raise ValueError(
-                "sample_fraction must be between 0 and 1."
-            )
+        count = self.students_per_environment
+        if self.sample_fraction is None and count is None:
+            raise ValueError("Enter a sample percentage or a student count per employee, or both.")
+        if self.sample_fraction is not None and not 0 < self.sample_fraction <= 1:
+            raise ValueError("Sample percentage must be greater than 0 and at most 100.")
+        if count is not None and (type(count) is not int or count < 1):
+            raise ValueError("Students per environment must be a positive whole number.")
 
-        cleaned_staff = tuple(
-            name.strip()
-            for name in self.staff_names
-            if name.strip()
+        if self.tax_year is not None and (
+            type(self.tax_year) is not int or not 1900 <= self.tax_year <= 9998
+        ):
+            raise ValueError("Choose a four-digit calendar tax year.")
+
+        # A roster copied from the older form can already include the backup.
+        regular = tuple(
+            name.strip() for name in self.staff_names
+            if name.strip() and name.strip().casefold() != ADDITIONAL_ACCOUNTS.casefold()
         )
-
-        if len(cleaned_staff) != len(set(cleaned_staff)):
-            raise ValueError(
-                "Staff names must be unique."
-            )
-
-        object.__setattr__(
-            self,
-            "staff_names",
-            cleaned_staff,
-        )
+        if not regular or len(set(map(str.casefold, regular))) != len(regular):
+            raise ValueError("Enter at least one staff member and use unique names.")
+        object.__setattr__(self, "staff_names", regular + (ADDITIONAL_ACCOUNTS,))

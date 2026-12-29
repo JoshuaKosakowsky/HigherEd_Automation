@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from contextlib import closing, contextmanager
 from dataclasses import asdict, dataclass
+from datetime import date
 import hashlib
 from itertools import count
 import json
@@ -15,21 +16,37 @@ import sqlite3
 import tempfile
 from time import monotonic
 
+from shared.mines_paths import (
+    MinesPathError, get_cashnet_copies_directory, get_controller_documents_directory, get_papercut_scan_directory,
+)
 from shared.user_settings import get_user_settings_path
-from .detection import NEEDS_REVIEW, Box, Finding, Mark
+from .detection import NEEDS_REVIEW, Box, Finding, Mark, maker_key
 from .documents import inspect_pdf, local_ocr, page_count, redact_pdf
+from .maker_sharing import MakerPairs, MakerShare
+
+
+FIELD_VERSION = 2
+
+
+def _needs_field_refresh(status: str, version: int | None) -> bool:
+    return status in ("Check", NEEDS_REVIEW, "Filed") and (version or 1) < FIELD_VERSION
 
 
 def queue_path() -> Path:
     settings = get_user_settings_path()
     if settings is None:
         raise ValueError("Local app data is unavailable for this login.")
-    # Keep pilot approvals out of the filing history used when shared filing opens.
-    return settings.parent / "check-scanning" / "pilot-queue.sqlite3"
+    # Documents/Tests pilot receipts cannot establish that a OneDrive copy was filed.
+    return settings.parent / "check-scanning" / "queue.sqlite3"
 
 
-def check_scan_output_directory() -> Path:
-    return Path.home() / "Documents" / "Tests"
+def check_scan_output_directory(day: date | None = None) -> Path:
+    controller = get_controller_documents_directory()
+    if not controller.exists():
+        return get_papercut_scan_directory() / "Redacted"
+    if not controller.is_dir():
+        raise NotADirectoryError(f"Check the Controller library in OneDrive: {controller}")
+    return get_cashnet_copies_directory(day or date.today())
 
 
 @dataclass(frozen=True)
@@ -51,7 +68,12 @@ def fingerprint(path: Path) -> tuple[int, int, int]:
 
 
 def _verify_filed_copy(path: Path, checksum: str) -> None:
-    if path.parent != check_scan_output_directory() or path.is_symlink():
+    # A receipt may predate a July rollover or a change in synced libraries.
+    fiscal_folder = path.parent
+    shared = (fiscal_folder.parent == get_cashnet_copies_directory(date.today()).parent
+              and re.fullmatch(r"FY[0-9]{2}", fiscal_folder.name) is not None)
+    fallback = get_papercut_scan_directory() / "Redacted"
+    if (not shared and fiscal_folder != fallback) or path.is_symlink():
         raise ValueError("The redacted copy is outside the filing destination.")
     try:
         version = fingerprint(path)
@@ -109,9 +131,10 @@ def _publish_copy(stage: Path, target: Path) -> None:
 
 
 class ScanQueue:
-    def __init__(self, inbox: Path, database: Path):
+    def __init__(self, inbox: Path, database: Path, *, maker_directory: Path | None = None):
         self.inbox = inbox
         self.database = database
+        self.maker_share: MakerShare | None = None
         database.parent.mkdir(parents=True, exist_ok=True)
         with self.connect() as db:
             db.executescript("""
@@ -126,12 +149,22 @@ class ScanQueue:
                     digest TEXT NOT NULL, target TEXT NOT NULL, checksum TEXT NOT NULL,
                     PRIMARY KEY (digest, target));
                 CREATE TABLE IF NOT EXISTS filing_corrections (digest TEXT PRIMARY KEY);
+                CREATE TABLE IF NOT EXISTS maker_corrections (
+                    digest TEXT PRIMARY KEY, detected TEXT NOT NULL, approved TEXT NOT NULL);
+                CREATE TABLE IF NOT EXISTS maker_publisher (
+                    id INTEGER PRIMARY KEY CHECK(id=1), token BLOB NOT NULL);
             """)
             db.execute("UPDATE scans SET status=? WHERE status=?", (NEEDS_REVIEW, "Needs a look"))
             db.execute(
                 "UPDATE scans SET finding=json_set(finding,'$.status',?) WHERE json_extract(finding,'$.status')=?",
                 (NEEDS_REVIEW, "Needs a look"),
             )
+            if maker_directory is not None:
+                # Identify this local queue without exposing a login, machine name or scan digest.
+                db.execute("INSERT OR IGNORE INTO maker_publisher VALUES(1, randomblob(16))")
+                token, = db.execute("SELECT token FROM maker_publisher WHERE id=1").fetchone()
+                self.maker_share = MakerShare(maker_directory, token.hex())
+        self._publish_makers()
 
     @contextmanager
     def connect(self):
@@ -144,9 +177,55 @@ class ScanQueue:
             rows = db.execute("SELECT * FROM scans WHERE status != 'Not a PDF' ORDER BY mtime, name").fetchall()
         return rows if include_other else [row for row in rows if is_pending_review(row)]
 
-    def known_versions(self) -> dict[str, tuple[int, int, int]]:
+    def _local_makers(self) -> MakerPairs:
         with self.connect() as db:
-            return {r["name"]: tuple(r)[1:] for r in db.execute("SELECT name,size,mtime,ctime FROM scans")}
+            rows = db.execute("SELECT DISTINCT detected, approved FROM maker_corrections")
+            return {(row["detected"], row["approved"]) for row in rows}
+
+    def _publish_makers(self) -> None:
+        if self.maker_share is not None:
+            try:
+                self.maker_share.publish(self._local_makers())
+            except sqlite3.Error:
+                # A sharing failure after commit must not report a failed PDF filing.
+                self.maker_share.write_warning = "Maker sharing will retry when the local queue is available."
+
+    def maker_suggestions(self, detected: str) -> tuple[str, list[str]]:
+        """Return the review default and names available for manual completion."""
+        key = maker_key(detected)
+        pairs = self._local_makers()
+        if self.maker_share is not None:
+            if self.maker_share.write_warning:
+                self.maker_share.publish(pairs)
+            pairs = self.maker_share.suggestions(pairs)
+        matches = {name for scanned, name in pairs if key and key == scanned}
+        default = next(iter(matches)) if len(matches) == 1 else detected
+        return default, sorted({name for _, name in pairs}, key=lambda name: (name.casefold(), name))
+
+    @staticmethod
+    def _remember_maker(db: sqlite3.Connection, digest: str, detected: str, suggested: str, approved: str) -> None:
+        # Accepting a suggestion is not independent evidence. Withdrawal of
+        # the original correction must still remove its effect on later scans.
+        if approved == suggested:
+            return
+        db.execute("DELETE FROM maker_corrections WHERE digest=?", (digest,))
+        if maker_key(approved):
+            db.execute(
+                "INSERT INTO maker_corrections(digest, detected, approved) VALUES(?,?,?)",
+                (digest, maker_key(detected), approved),
+            )
+
+    def known_versions(self) -> dict[str, tuple[int, int, int] | None]:
+        with self.connect() as db:
+            rows = db.execute("""
+                SELECT name, size, mtime, ctime, status, json_extract(finding, '$.field_version') AS field_version
+                FROM scans
+            """)
+            return {
+                row["name"]: None if _needs_field_refresh(row["status"], row["field_version"])
+                else (row["size"], row["mtime"], row["ctime"])
+                for row in rows
+            }
 
     def source(self, record) -> bytes:
         path = self.inbox / record["name"]
@@ -198,6 +277,7 @@ class ScanQueue:
             db.execute("UPDATE scans SET status='Unrelated' WHERE digest=?", (digest,))
             db.execute("DELETE FROM publications WHERE digest=?", (digest,))
             db.execute("DELETE FROM repeat_publications WHERE digest=?", (digest,))
+            db.execute("DELETE FROM maker_corrections WHERE digest=?", (digest,))
             remaining = {}
             for path, checksum in confirmed_copies.items():
                 other_owner = db.execute(
@@ -216,12 +296,19 @@ class ScanQueue:
                     remaining[path] = str(error)
                 except OSError:
                     remaining[path] = "Could not move this copy to the Recycle Bin."
-            return remaining
+        self._publish_makers()
+        return remaining
 
-    def file(self, record, marks, issuer: str, number: str) -> FiledScan:
-        if decode_finding(record).status == "Multiple check pages":
+    def file(self, record, marks, issuer: str, number: str, *, expected_output: Path | None = None,
+             suggested_issuer: str | None = None) -> FiledScan:
+        finding = decode_finding(record)
+        if finding.status == "Multiple check pages":
             raise ValueError("Separate or verify this multi-check packet manually before filing.")
+        if suggested_issuer is None:
+            suggested_issuer = finding.issuer
         target = review_output_path(record, issuer, number)
+        if expected_output is not None and expected_output != target:
+            raise ValueError("The destination changed. Review the new path and confirm again.")
         repeat_review = record["status"] == "Filed"
         if missing_redactions(marks):
             raise ValueError("Mark the MICR band and the issuer signature before filing.")
@@ -262,22 +349,26 @@ class ScanQueue:
                     # Keep the initial receipt for deduplication and track repeat copies for corrections.
                     db.execute("INSERT OR REPLACE INTO repeat_publications VALUES(?,?,?)",
                                (digest, str(target), checksum))
+                    self._remember_maker(db, digest, finding.issuer, suggested_issuer, issuer.strip())
                     _publish_copy(stage, target)
-                    return filing
-                pending = db.execute("SELECT target FROM publications WHERE digest=?", (digest,)).fetchone()
-                if pending and Path(pending["target"]).exists():
-                    raise ValueError("A copy was already filed. Reopen the queue to reconcile it.")
-                db.execute("INSERT OR REPLACE INTO publications(digest,target,checksum) VALUES(?,?,?)",
-                           (digest, str(target), checksum))
-            with self.connect() as db:
-                db.execute("BEGIN IMMEDIATE")
-                intent = db.execute("SELECT target, checksum FROM publications WHERE digest=?", (digest,)).fetchone()
-                if tuple(intent) != (str(target), checksum):
-                    raise ValueError("Another review changed this filing. Reopen the queue.")
-                _publish_copy(stage, target)
-                db.execute("UPDATE publications SET completed=1 WHERE digest=?", (digest,))
-                db.execute("DELETE FROM filing_corrections WHERE digest=?", (digest,))
-                db.execute("UPDATE scans SET status='Filed' WHERE digest=?", (digest,))
+                else:
+                    pending = db.execute("SELECT target FROM publications WHERE digest=?", (digest,)).fetchone()
+                    if pending and Path(pending["target"]).exists():
+                        raise ValueError("A copy was already filed. Reopen the queue to reconcile it.")
+                    db.execute("INSERT OR REPLACE INTO publications(digest,target,checksum) VALUES(?,?,?)",
+                               (digest, str(target), checksum))
+            if not repeat_review:
+                with self.connect() as db:
+                    db.execute("BEGIN IMMEDIATE")
+                    intent = db.execute("SELECT target, checksum FROM publications WHERE digest=?", (digest,)).fetchone()
+                    if tuple(intent) != (str(target), checksum):
+                        raise ValueError("Another review changed this filing. Reopen the queue.")
+                    self._remember_maker(db, digest, finding.issuer, suggested_issuer, issuer.strip())
+                    _publish_copy(stage, target)
+                    db.execute("UPDATE publications SET completed=1 WHERE digest=?", (digest,))
+                    db.execute("DELETE FROM filing_corrections WHERE digest=?", (digest,))
+                    db.execute("UPDATE scans SET status='Filed' WHERE digest=?", (digest,))
+            self._publish_makers()
             return filing
         finally:
             stage.unlink(missing_ok=True)
@@ -288,13 +379,61 @@ class ScanQueue:
         with self.connect() as db:
             if db.execute("SELECT 1 FROM filing_corrections WHERE digest=?", (filing.source_digest,)).fetchone():
                 raise ValueError("The filing was withdrawn and the original scan was kept.")
-        path = self.inbox / filing.source_name
+        return self._verified_original(filing.source_name, filing.source_digest)
+
+    def skipped_for_recycling(self, name: str, digest: str) -> Path:
+        """Only an explicitly selected skip still pending review can be discarded."""
+        with self.connect() as db:
+            row = db.execute("SELECT status FROM scans WHERE name=? AND digest=?", (name, digest)).fetchone()
+        if row is None or not is_pending_review(row):
+            raise ValueError("The skipped scan changed or is no longer pending review.")
+        return self._verified_original(name, digest)
+
+    def _verified_original(self, name: str, digest: str) -> Path:
+        path = self.inbox / name
         if path.parent != self.inbox or path.is_symlink() or not path.is_file():
             raise ValueError("The original scan is unavailable.")
         version = fingerprint(path)
-        if _file_digest(path) != filing.source_digest or fingerprint(path) != version or path.is_symlink():
-            raise ValueError("The original scan changed after approval.")
+        if _file_digest(path) != digest or fingerprint(path) != version or path.is_symlink():
+            raise ValueError("The original scan changed after review.")
         return path
+
+    def recycling_batch(
+        self, saved: dict[str, FiledScan], skipped: dict[str, str],
+    ) -> tuple[list[Path], list[str]]:
+        """Verify the selected scans and report any that must stay in PaperCut."""
+        checked = {}
+        kept = []
+        for name in (*saved, *skipped):
+            try:
+                original = self.inbox / name
+                versions = {original: fingerprint(original)}
+                if name in saved:
+                    filing = saved[name]
+                    try:
+                        versions[filing.output] = fingerprint(filing.output)
+                    except OSError as error:
+                        raise ValueError("The redacted copy is unavailable.") from error
+                    original = self.original_for_recycling(filing)
+                else:
+                    original = self.skipped_for_recycling(name, skipped[name])
+                checked[original] = versions
+            except ValueError as error:
+                kept.append(f"{name} — {error}")
+            except (OSError, sqlite3.Error, MinesPathError):
+                kept.append(f"{name} — The original scan could not be verified.")
+
+        # Hashing a large batch can take time. Check early files again before dispatch.
+        ready = []
+        for original, versions in checked.items():
+            try:
+                if all(not path.is_symlink() and fingerprint(path) == version for path, version in versions.items()):
+                    ready.append(original)
+                    continue
+            except OSError:
+                pass
+            kept.append(f"{original.name} — A file changed or became unavailable during verification.")
+        return ready, kept
 
 
 def output_name(issuer: str, number: str) -> str:
@@ -354,9 +493,12 @@ class ScanIntake:
                 continue
             digest = hashlib.sha256(data).hexdigest()
             with self.queue.connect() as db:
-                duplicate = db.execute("SELECT finding,status FROM scans WHERE digest=? LIMIT 1", (digest,)).fetchone()
-            if duplicate:
-                info, status = duplicate
+                duplicate = db.execute("""
+                    SELECT finding, status, json_extract(finding, '$.field_version') AS field_version
+                    FROM scans WHERE digest=? ORDER BY field_version DESC, (name=?) DESC LIMIT 1
+                """, (digest, name)).fetchone()
+            if duplicate and not _needs_field_refresh(duplicate["status"], duplicate["field_version"]):
+                info, status = duplicate["finding"], duplicate["status"]
             else:
                 if self.recognize is None:
                     self.recognize = local_ocr()
@@ -366,7 +508,16 @@ class ScanIntake:
                     finding = inspect_pdf(data, self.recognize)
                 except (OSError, ValueError, RuntimeError):
                     finding = Finding("Could not read")
-                info, status = json.dumps(asdict(finding)), finding.status
+                if duplicate:
+                    # Refresh suggestions once without replacing earlier marks,
+                    # multi-check safeguards or the cashier's filing decision.
+                    cached = json.loads(duplicate["finding"])
+                    status = duplicate["status"]
+                    if finding.status in ("Check", NEEDS_REVIEW):
+                        cached.update(issuer=finding.issuer, number=finding.number)
+                else:
+                    cached, status = asdict(finding), finding.status
+                info = json.dumps({**cached, "field_version": FIELD_VERSION})
             # A long OCR pass must not replace a newer scan or a cashier's decision.
             try:
                 if fingerprint(path) != version:

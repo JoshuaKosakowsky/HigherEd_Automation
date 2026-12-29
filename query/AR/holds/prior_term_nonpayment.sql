@@ -1,38 +1,22 @@
-/* Read-only review of active registrations and remaining charge balances.
-   Select Fall to check that year's Spring and Summer, or Spring to check the
-   previous year's Fall. Source terms refer to charges, wherever the payment
-   posted. The remaining charge balance already reflects applied payments.
-*/
+/* Read-only nonpayment review. The selected semester determines registration
+   and splits remaining charge balances. All postings, including future terms,
+   determine whether the student still owes the institution money. */
 WITH input AS (
     SELECT TRIM(CAST({{registration_term}} AS text)) AS registration_term
 ),
-params AS (
-    SELECT registration_term, SUBSTR(registration_term, 5, 2) AS registration_suffix,
-        CASE WHEN registration_term ~ '^[0-9]{4}(10|80)$'
-            THEN CAST(SUBSTR(registration_term, 1, 4) AS integer) END AS registration_year
-    FROM input
-),
-term_rules (registration_suffix, debt_suffix, year_offset) AS (
-    VALUES ('80', '10', 0), ('80', '55', 0), ('10', '80', -1)
-),
-debt_terms AS (
-    SELECT p.registration_term, m.debt_suffix,
-        LPAD(CAST(p.registration_year + m.year_offset AS text), 4, '0') || m.debt_suffix AS debt_term
-    FROM params p
-    JOIN term_rules m ON m.registration_suffix = p.registration_suffix
-    WHERE p.registration_year > 0
-),
 registered AS (
-    SELECT r.sfrstcr_pidm AS pidm, COUNT(DISTINCT r.sfrstcr_crn) AS registered_sections
-    FROM saturn.sfrstcr r
-    JOIN (SELECT DISTINCT registration_term FROM debt_terms) d
-        ON d.registration_term = r.sfrstcr_term_code
-    WHERE EXISTS (
-        SELECT 1 FROM saturn.stvrsts s
-        WHERE s.stvrsts_code = r.sfrstcr_rsts_code
-          AND UPPER(TRIM(s.stvrsts_incl_sect_enrl)) = 'Y'
-    )
-    GROUP BY r.sfrstcr_pidm
+    SELECT r.sfrstcr_pidm AS pidm, p.registration_term,
+        COUNT(DISTINCT r.sfrstcr_crn) AS registered_sections
+    FROM input p
+    JOIN saturn.sfrstcr r ON r.sfrstcr_term_code = p.registration_term
+    WHERE p.registration_term ~ '^[0-9]{4}(10|80)$'
+      AND SUBSTR(p.registration_term, 1, 4) <> '0000'
+      AND EXISTS (
+          SELECT 1 FROM saturn.stvrsts s
+          WHERE s.stvrsts_code = r.sfrstcr_rsts_code
+            AND UPPER(TRIM(s.stvrsts_incl_sect_enrl)) = 'Y'
+      )
+    GROUP BY r.sfrstcr_pidm, p.registration_term
 ),
 detail_types AS (
     SELECT tbbdetc_detail_code AS detail_code,
@@ -40,31 +24,54 @@ detail_types AS (
     FROM taismgr.tbbdetc
     GROUP BY tbbdetc_detail_code
 ),
-term_balances AS (
-    SELECT r.pidm, dt.registration_term, dt.debt_suffix,
-        CASE WHEN COUNT(t.tbraccd_pidm) FILTER (WHERE
-                d.detail_type IS NULL OR d.detail_type NOT IN ('C', 'P')
-                OR (d.detail_type = 'C' AND t.tbraccd_balance IS NULL)
-            ) = 0 THEN GREATEST(0,
-                ROUND(COALESCE(SUM(t.tbraccd_balance) FILTER (WHERE d.detail_type = 'C'), 0), 2)
-            ) END AS balance_owed
+postings AS (
+    SELECT r.pidm, r.registration_term,
+        /* Undated postings affect the account but cannot establish past debt. */
+        CASE WHEN t.tbraccd_term_code ~ '^[0-9]{6}$' AND SUBSTR(t.tbraccd_term_code, 1, 4) <> '0000'
+            THEN t.tbraccd_term_code END AS charge_term,
+        d.detail_type, t.tbraccd_balance AS remaining,
+        CASE d.detail_type
+            WHEN 'C' THEN t.tbraccd_amount
+            WHEN 'P' THEN -t.tbraccd_amount
+        END AS signed_amount
     FROM registered r
-    CROSS JOIN debt_terms dt
-    LEFT JOIN taismgr.tbraccd t
-        ON t.tbraccd_pidm = r.pidm AND t.tbraccd_term_code = dt.debt_term
+    JOIN taismgr.tbraccd t ON t.tbraccd_pidm = r.pidm
     LEFT JOIN detail_types d ON d.detail_code = t.tbraccd_detail_code
-    GROUP BY r.pidm, dt.registration_term, dt.debt_suffix
 ),
-candidates AS (
+term_balances AS (
+    /* Applied payments already reduce the source charge. Keep reversals within
+       their term and never allocate unapplied credits to a specific charge. */
+    SELECT pidm, registration_term, charge_term,
+        CASE WHEN COUNT(*) FILTER (WHERE
+                detail_type IS NULL OR detail_type NOT IN ('C', 'P')
+                OR (detail_type = 'C' AND remaining IS NULL)
+            ) = 0 THEN GREATEST(0,
+                ROUND(COALESCE(SUM(remaining) FILTER (WHERE detail_type = 'C'), 0), 2)
+            ) END AS balance_owed,
+        CASE WHEN COUNT(signed_amount) = COUNT(*) THEN SUM(signed_amount) END AS posted_net,
+        COUNT(*) FILTER (WHERE detail_type = 'P' AND remaining < 0) AS unapplied_payments
+    FROM postings
+    GROUP BY pidm, registration_term, charge_term
+),
+balances AS (
     SELECT pidm, registration_term,
-        MAX(balance_owed) FILTER (WHERE debt_suffix = '10') AS spring_balance,
-        MAX(balance_owed) FILTER (WHERE debt_suffix = '55') AS summer_balance,
-        MAX(balance_owed) FILTER (WHERE debt_suffix = '80') AS fall_balance,
-        CASE WHEN COUNT(balance_owed) = COUNT(*) THEN SUM(balance_owed) END AS prior_balance_owed,
-        COUNT(balance_owed) < COUNT(*) AS balance_needs_review
+        CASE WHEN COUNT(*) FILTER (WHERE charge_term = registration_term AND balance_owed IS NULL) = 0
+            THEN COALESCE(SUM(balance_owed) FILTER (WHERE charge_term = registration_term), 0)
+        END AS current_charges,
+        CASE WHEN COUNT(*) FILTER (WHERE charge_term < registration_term AND balance_owed IS NULL) = 0
+            THEN COALESCE(SUM(balance_owed) FILTER (WHERE charge_term < registration_term), 0)
+        END AS past_charges,
+        CASE WHEN COUNT(posted_net) = COUNT(*) THEN ROUND(SUM(posted_net), 2) END AS account_balance,
+        SUM(unapplied_payments) > 0 AS has_unapplied_payment
     FROM term_balances
     GROUP BY pidm, registration_term
-    HAVING SUM(balance_owed) > 0 OR COUNT(balance_owed) < COUNT(*)
+),
+candidates AS (
+    /* Unknown balances require review. A known zero or credit still rules out the account. */
+    SELECT *
+    FROM balances
+    WHERE (past_charges > 0 OR past_charges IS NULL)
+      AND (account_balance > 0 OR account_balance IS NULL)
 ),
 identities AS (
     SELECT s.spriden_pidm AS pidm, s.spriden_id, s.spriden_first_name, s.spriden_last_name,
@@ -86,16 +93,6 @@ active_holds AS (
       AND (h.sprhold_from_date IS NULL OR CAST(h.sprhold_from_date AS date) <= CURRENT_DATE)
       AND CAST(h.sprhold_to_date AS date) > CURRENT_DATE
     GROUP BY c.pidm
-),
-unapplied_payments AS (
-    SELECT c.pidm
-    FROM candidates c
-    WHERE EXISTS (
-        SELECT 1
-        FROM taismgr.tbraccd t
-        JOIN detail_types d ON d.detail_code = t.tbraccd_detail_code
-        WHERE t.tbraccd_pidm = c.pidm AND d.detail_type = 'P' AND t.tbraccd_balance < 0
-    )
 )
 SELECT
     s.spriden_id AS "CWID",
@@ -103,15 +100,15 @@ SELECT
     s.spriden_first_name AS "First Name",
     c.registration_term AS "Registration Term",
     r.registered_sections AS "Registered Sections",
-    c.spring_balance AS "Prior Spring Balance",
-    c.summer_balance AS "Prior Summer Balance",
-    c.fall_balance AS "Prior Fall Balance",
-    c.prior_balance_owed AS "Prior Balance Owed",
+    c.current_charges AS "Current Charges",
+    c.past_charges AS "Past Charges",
     h.hold_codes AS "Active Holds",
-    CASE WHEN u.pidm IS NOT NULL THEN 'Yes' ELSE 'No' END AS "Unapplied Payment Found",
+    CASE WHEN c.has_unapplied_payment THEN 'Yes' ELSE 'No' END AS "Unapplied Payment Found",
     NULLIF(TRIM(
-        CASE WHEN c.balance_needs_review THEN 'Incomplete prior-term balance. ' ELSE '' END
-        || CASE WHEN u.pidm IS NOT NULL THEN 'Verify unapplied payments in Banner. ' ELSE '' END
+        CASE WHEN c.past_charges IS NULL THEN 'Incomplete prior-term balance. ' ELSE '' END
+        || CASE WHEN c.current_charges IS NULL THEN 'Incomplete current-term balance. ' ELSE '' END
+        || CASE WHEN c.account_balance IS NULL THEN 'Incomplete all-term account balance. ' ELSE '' END
+        || CASE WHEN c.has_unapplied_payment THEN 'Verify unapplied payments in Banner. ' ELSE '' END
         || CASE WHEN COALESCE(s.identity_count, 0) <> 1 OR NULLIF(TRIM(s.spriden_id), '') IS NULL
             THEN 'Missing or duplicate current identity. ' ELSE '' END
     ), '') AS "Review Notes",
@@ -120,5 +117,4 @@ FROM candidates c
 JOIN registered r ON r.pidm = c.pidm
 LEFT JOIN identities s ON s.pidm = c.pidm AND s.identity_rank = 1
 LEFT JOIN active_holds h ON h.pidm = c.pidm
-LEFT JOIN unapplied_payments u ON u.pidm = c.pidm
-ORDER BY c.prior_balance_owed DESC NULLS LAST, s.spriden_id NULLS LAST, c.pidm;
+ORDER BY c.past_charges DESC NULLS LAST, s.spriden_id NULLS LAST, c.pidm;

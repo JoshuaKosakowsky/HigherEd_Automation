@@ -3,14 +3,18 @@ from __future__ import annotations
 import re
 import sqlite3
 import unittest
+from datetime import date
 from pathlib import Path
+
+from data_processing.refunds.terms import previous_term
+from shared.banner.term import get_banner_term
 
 
 QUERY_ROOT = Path(__file__).resolve().parents[2] / "query" / "AR" / "holds"
 
 
-class DeliquentStudentAccountsTests(unittest.TestCase):
-    """Execute the report with synthetic accounts and a fixed run date."""
+class OutreachQueryFixture(unittest.TestCase):
+    """Synthetic Banner accounts shared by both outreach reports."""
 
     def setUp(self) -> None:
         self.db = sqlite3.connect(":memory:")
@@ -53,12 +57,6 @@ class DeliquentStudentAccountsTests(unittest.TestCase):
                 sprtele_status_ind TEXT
             );
         """)
-        query = (QUERY_ROOT / "deliquent_student_accounts.sql").read_text()
-        # SQLite's CAST(... AS date) is not a date conversion. Adapt only that
-        # syntax and the clock; run the actual report for all selection logic.
-        self.query = re.sub(
-            r"CAST\(([ht]\.\w+_date) AS date\)", r"date(\1)", query
-        ).replace("CURRENT_DATE", "'2099-10-02'")
 
     def add_account(
         self, pidm: int, transactions: list[tuple[str, float | None]],
@@ -87,6 +85,17 @@ class DeliquentStudentAccountsTests(unittest.TestCase):
             "INSERT INTO saturn.sprhold VALUES (?, ?, ?, ?)",
             (pidm, code, start, end),
         )
+
+
+class DeliquentStudentAccountsTests(OutreachQueryFixture):
+    def setUp(self) -> None:
+        super().setUp()
+        query = (QUERY_ROOT / "deliquent_student_accounts.sql").read_text()
+        # SQLite's CAST(... AS date) is not a date conversion. Adapt only that
+        # syntax and the clock; run the actual report for all selection logic.
+        self.query = re.sub(
+            r"CAST\(([ht]\.\w+_date) AS date\)", r"date(\1)", query
+        ).replace("CURRENT_DATE", "'2099-10-02'")
 
     def results(self) -> dict[str, float]:
         cursor = self.db.execute(self.query)
@@ -241,6 +250,125 @@ class DeliquentStudentAccountsTests(unittest.TestCase):
             ('school@example.invalid', '(720) 5550102 x123'),
             ('fallback@example.invalid', '5550105'), (None, None),
         ])
+
+
+class InHouseCollectionsTests(OutreachQueryFixture):
+    def setUp(self) -> None:
+        super().setUp()
+        self.db.create_function("CONCAT", -1, lambda *parts: "".join(map(str, parts)))
+        self.db.create_function("MAKE_DATE", 3, lambda y, m, d: date(y, m, d).isoformat())
+        self.query = (QUERY_ROOT / "in_house_collections.sql").read_text().replace(
+            "EXTRACT(YEAR FROM report_date)", "strftime('%Y', report_date)"
+        )
+
+    def post(self, pidm: int, term: str, amount: float | None, code: str = "CHARGE") -> None:
+        self.db.execute(
+            "INSERT INTO taismgr.tbraccd VALUES (?, ?, ?, ?, NULL, NULL)",
+            (pidm, amount, code, term),
+        )
+
+    def results(self, run_date: str = "2099-12-15") -> list[tuple]:
+        cursor = self.db.execute(self.query.replace("CURRENT_DATE", "?"), (run_date,))
+        self.assertEqual([col[0] for col in cursor.description], [
+            "ID", "Last Name", "First Name", "Email", "Phone",
+            "Oldest Term", "Oldest Term Balance", "Previous Term", "Previous Term Balance",
+            "Current Term", "Current Term Balance", "Account Balance", "Comments",
+        ])
+        return cursor.fetchall()
+
+    def test_full_and_partial_offsets_inside_and_outside_the_window(self) -> None:
+        for pidm, (term, credit) in enumerate([
+            ("209880", 100), ("210010", 120), ("209910", 100),
+            ("209880", 75), ("209955", 40),
+        ], 1):
+            self.add_account(pidm, [])
+            self.post(pidm, "209980", 100)
+            self.post(pidm, term, credit, "PAYMENT")
+        self.assertEqual(self.results(), [
+            ("TEST-4", "Student", "Synthetic", None, None,
+             "209910", 0, "209955", 0, "209980", 100, 25, None),
+            ("TEST-5", "Student", "Synthetic", None, None,
+             "209910", 0, "209955", -40, "209980", 100, 60, None),
+        ])
+
+    def test_requires_one_positive_term_even_when_account_is_positive(self) -> None:
+        for pidm in range(1, 5):
+            self.add_account(pidm, [])
+            self.post(pidm, "210010", 200)
+        self.post(2, "209910", 100)
+        self.post(2, "209910", 100, "PAYMENT")
+        self.post(3, "209980", 0.004)
+        self.post(4, "209955", 10)
+        self.post(4, "209910", 60, "PAYMENT")
+        self.assertEqual([r[5:12] for r in self.results()], [
+            ("209910", -60, "209955", 10, "209980", 0, 150),
+        ])
+
+    def test_term_rollover_matches_mines_calendar(self) -> None:
+        self.add_account(1, [])
+        for year in (2098, 2099):
+            for suffix in ("10", "55", "80"):
+                self.post(1, f"{year}{suffix}", int(suffix))
+        for day in ("01-01", "05-15", "05-16", "07-15", "07-16", "12-31"):
+            run_date = f"2099-{day}"
+            with self.subTest(run_date=run_date):
+                current = get_banner_term(date.fromisoformat(run_date)).code
+                prior = previous_term(current)
+                row, = self.results(run_date)
+                self.assertEqual(row[5:11:2], (previous_term(prior), prior, current))
+                self.assertEqual(row[6:11:2], tuple(int(t[-2:]) for t in row[5:11:2]))
+
+    def test_any_co_history_excludes_but_other_holds_do_not(self) -> None:
+        for pidm in range(1, 6):
+            self.add_account(pidm, [], student=pidm != 5)
+            self.post(pidm, "209910", 10)
+        self.add_hold(1, "2098-01-01", "2098-02-01", " co ")
+        self.add_hold(2, None, None, "CO")
+        self.add_hold(3, "2100-01-01", "2101-01-01", "CO")
+        self.add_hold(4, None, "2100-01-01", "AU")
+        self.add_hold(4, None, "2100-01-01", "PP")
+        self.assertEqual([row[0] for row in self.results()], ["TEST-4"])
+
+    def test_reversals_rounding_and_incomplete_history(self) -> None:
+        self.db.execute("INSERT INTO taismgr.tbbdetc VALUES ('DUP', 'C'), ('DUP', 'C')")
+        for pidm, (code, amount) in enumerate([
+            ("MISSING", 10), ("UNKNOWN", 10), ("CHARGE", None), ("DUP", 1),
+            ("PAYMENT", 99.996), ("PAYMENT", -5),
+        ], 1):
+            self.add_account(pidm, [])
+            self.post(pidm, "209980", 110)
+            self.post(pidm, "209980", -10)
+            self.post(pidm, "209880", amount, code)
+        self.post(6, "209910", 0.004)
+        self.post(6, "209955", 0.004)
+        self.assertEqual([(r[0], r[10], r[11]) for r in self.results()], [
+            ("TEST-6", 100, 105.01),
+        ])
+
+    def test_one_row_with_ranked_contacts_and_no_ambiguous_identity(self) -> None:
+        for pidm in (1, 2):
+            self.add_account(pidm, [])
+            self.post(pidm, "209910", 30)
+            self.post(pidm, "209980", 70)
+        self.db.executescript("""
+            INSERT INTO saturn.sgbstdn VALUES (1, '209980');
+            INSERT INTO saturn.spriden VALUES (1, 'OLD', 'Old', 'Name', 'N'),
+                (2, 'OTHER', 'Other', 'Name', NULL);
+            INSERT INTO general.goremal VALUES
+                (1, 'PERS', 'other@example.invalid', 'A', 'Y', '2099-10-02'),
+                (1, 'UNIV', 'school@example.invalid', 'A', 'Y', '2099-10-01'),
+                (2, 'UNIV', 'ambiguous@example.invalid', 'A', 'Y', NULL);
+            INSERT INTO saturn.sprtele VALUES
+                (1, 1, NULL, '5550101', NULL, 'Y', NULL),
+                (1, 2, '303', '5550102', '123', 'Y', NULL),
+                (1, 3, NULL, '5550103', NULL, 'Y', 'I');
+        """)
+        first, second = self.results()
+        self.assertEqual(first[:5], ("TEST-1", "Student", "Synthetic",
+                                     "school@example.invalid", "(303) 5550102 x123"))
+        self.assertEqual(second[:5], (None,) * 5)
+        self.assertEqual(first[5:], ("209910", 30, "209955", 0, "209980", 70, 100, None))
+        self.assertEqual(first[5:], second[5:])
 
 
 if __name__ == "__main__":

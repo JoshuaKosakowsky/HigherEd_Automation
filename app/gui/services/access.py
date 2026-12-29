@@ -160,7 +160,12 @@ def _parse_access_payload(payload: object, source_digest: str) -> AccessConfigur
             raise AccessConfigurationError(
                 f"GUI view {raw_view_name} cannot mix '*' with workflow IDs."
             )
-        workflows_by_view[view_name] = frozenset(normalized_ids)
+        # Both former local sampling entries now share one permission. Collapse
+        # either or both into the same checkbox without granting reconciliation.
+        workflows_by_view[view_name] = frozenset(
+            "population_testing" if key == "population_testing_1098t" else key
+            for key in normalized_ids
+        )
     if ADMINISTRATOR_VIEW not in workflows_by_view:
         raise AccessConfigurationError("GUI access requires an administrator view.")
     if workflows_by_view[ADMINISTRATOR_VIEW] != frozenset({WORKFLOW_WILDCARD}):

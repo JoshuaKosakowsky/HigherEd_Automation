@@ -90,12 +90,28 @@ These display changes do not modify shared calendar data or workflow rules.
   The home page greets the employee by first name and uses `User` when settings
   are unavailable or invalid.
 
+The home page groups each person's available workflows by primary role.
+Headings and cards within each group sort alphabetically. For example, granting
+**W&F - Banner Recon** to a Grad Contracts view adds the card under
+**Collections** without granting other Collections workflows. A heading appears
+only when at least one accessible card matches the current search.
+
+Set `primary_role` in `workflow_registry.py` to match the
+[GitHub Project's Primary Role](https://github.com/users/JoshuaKosakowsky/projects/1/views/12)
+when adding or reassigning a workflow. The app reads this value locally.
+Everyone can search by role, category, workflow name or description.
+Role headings have no effect on access permissions.
+
 The integrated workflows are:
 
 - **Check Scan Review** (`check_scan_review`) opens the PaperCut review queue.
   Cashiers review check and backup pages, adjust redactions and confirm the
-  issuer, check number and Documents / Tests destination before saving. See the
-  [workflow guide](../../workflows/check_scanning/README.md).
+  issuer, check number and OneDrive destination before saving. Copies go to
+  the current CASHNet fiscal-year folder or, when the Controller library is
+  absent, to PaperCut's Redacted folder. Administrators can open **Manage
+  learned makers** on this workflow page to review, edit, delete or restore
+  [shared maker corrections](../../workflows/check_scanning/README.md#managing-shared-corrections)
+  without launching the scan queue.
 - **Set Up Report Watcher** (`setup_report_watcher`), calling the existing
   `setup/setup_report_filing_watcher.ps1` installer on Windows. It installs or
   updates the scheduled task for the signed-in employee, requests an immediate
@@ -106,9 +122,22 @@ The integrated workflows are:
   under their own Windows login. Mac review can display the card but cannot
   install the task. The watcher handles the configured RDC filing and JPMLB
   CSV-to-XLSX workflows.
-- **Student Testing Population**, using its existing typed Python configuration
-  and pipeline. It does not have a run-level TEST or PROD switch: the workflow
-  creates balanced TEST/PROD assignments inside the result workbook.
+- **Bursar → Student Testing Population** has one **Testing type** selector.
+  **Fee Assessment** defaults to a semester sample using credit and residency
+  groups. **1098-T** takes the annual Tableau export, calendar year, roster
+  and a new workbook path. Both forms default to 25%. Enter a student count
+  per employee per environment and clear the percentage for a fixed sample,
+  or keep both to use the larger total. The app adds one Additional Accounts
+  allocation and splits it across TEST and PROD like each employee.
+  Switching types retains each form's inputs while the page stays open.
+  Only the selected type appears in review and runs. Both [testing types](../../workflows/population_testing/README.md)
+  assign TEST and PROD in Excel without connecting to Banner. The annual
+  workbook can be uploaded separately to **1098-T Reconciliation**. Its first
+  sheet includes all selected CWIDs across both environments and the backup pool.
+  For a subset, use a separate CWID list. **Manage views & permissions**
+  lists Student Testing Population once. A grant for either previous sampling
+  entry resolves to `population_testing` and covers both types. The separate
+  1098-T Reconciliation tool remains administrator-only.
 - **Refund Review** is administrator-only. Choose **Drop, browse, or enter
   source file paths** for matching transaction and account-context XLSX/CSV
   exports, or **Run batched extracts from PROD Insights** to extract both inputs directly
@@ -309,6 +338,20 @@ source-count check rejects incomplete API results before saving. See
 [loan selection rules](../../query/AR/loans/README.md). The term is validated and inserted as a quoted SQL
 literal; no raw free-form SQL is accepted from the interface.
 
+Connections checks the full SQL row count before saving. For reports such as
+**Current month transactions**, the app wraps the standalone SQL with a row
+number and count and reads up to 1,000 rows per request. A report with its
+own count can finish in one request or restart in ordered pages if Insights
+returns fewer rows than expected. The app verifies consecutive row numbers
+and consistent counts, then removes its internal columns. SQL sample limits
+still apply. A 3,535-row monthly report should export 3,535 data rows, plus
+the header. Re-run older exports that stopped at exactly 2,000 rows.
+
+Each page is a separate database read. Counts can detect a changing result
+size, but changes that leave the total unchanged can escape detection. Check
+financial totals against the same reporting period. Timeouts, incomplete
+results and reports larger than one Excel sheet stop the export.
+
 **Connections → SFRA — Student Financial Responsibility Agreement** exports one
 row per current CWID from the selected Banner terms. Enter one term or a
 comma-separated list and choose the inclusive AB hold cutoff in the calendar.
@@ -350,7 +393,7 @@ Insights; staff without that permission use the published saved question.
 `shared/insights/banner_activity.py` separates parameter validation and extraction
 from GUI/authentication so later reports and the 1305 workflow can reuse it.
 It checks source row counts, splits capped results into non-overlapping date
-windows, and fails without saving if a single day remains capped. The internal
+windows, and reads a capped single day in ordered pages. The internal
 count is removed from the workbook. Output retains the 12 SQL columns, signed
 amounts, and real Excel feed dates, with no Excel Tables or file overwrite.
 Direct database transport remains future work. The 1305 reconciliation is
@@ -367,7 +410,7 @@ twelve source columns and rejects API-truncated results before saving. It does
 not yet match agency/Workday data or combine the collections-hold report.
 See [W&F extract configuration and examples](../../query/AR/activity/README.md#wf_mines_balance_transactionssql-wf---mines-balance-recon-source).
 
-In **0.23.4**, **Accounts Receivable → W&F - Banner Recon** accepts one combined
+Open **Collections → W&F - Banner Recon**. Since **0.23.4**, the workflow accepts one combined
 **W&F - Banner Recon** Insights export (`collections_tracking.sql`), or one direct
 PROD query for administrators. Staff use upload mode; the existing
 `wf_mines_balance_recon` permission remains unchanged. Legacy separate holds and
@@ -583,13 +626,14 @@ marked when active. Unknown data stays visible for review. Existing TEST/PROD,
 administrator, complete-result and non-overwrite export controls apply. See
 [rules and acceptance examples](../../query/AR/holds/term_balances_no_au_README.md).
 
-In **0.33.0**, choose **Holds — Prior-term nonpayment review**, select TEST or
-PROD, and enter the Spring `10` or Fall `80` registration term. Fall checks
-Spring and Summer of the same year. Spring checks the preceding Fall. The
-administrator export shows one row per actively registered student with a
-remaining prior-term balance or incomplete balance data. It includes active
-holds and flags unapplied payments for review. The app checks completeness
-before saving. See [balance rules and Insights publishing steps](../../query/AR/holds/README.md#prior-term-nonpayment-review).
+Choose **Holds — Prior-term nonpayment review**, select TEST or PROD, and
+enter the Spring `10` or Fall `80` registration term. The administrator export
+shows **Current Charges** and **Past Charges** for actively registered students
+with unpaid charges from any earlier term. It excludes students with only
+current or future charges and accounts with a zero or negative all-term net.
+Check review notes for incomplete balances and unapplied payments before
+acting. The app checks export completeness before saving.
+See [balance rules and Insights publishing steps](../../query/AR/holds/README.md#prior-term-nonpayment-review).
 
 In **0.36.0**, choose **Holds — Current-term students with an account balance**
 to export actively registered students with a positive net Banner balance across
@@ -891,9 +935,24 @@ Adding a workflow should usually require a `WorkflowDefinition` and a thin
 adapter that calls its reusable Python API. Do not put business rules in page or
 button callbacks.
 
+## 1098-T Reconciliation (administrator)
+
+Under **Assistant Bursar**, open **1098-T Reconciliation**. Select a local
+.xlsx or .xlsm workbook with CWIDs in the first worksheet's column A. An optional
+CWID header is supported. Paste IDs as values and store leading zeros as text.
+Review the calendar tax year, select TEST or PROD and choose a new .xlsx output
+in an approved location. TEST is the default. PROD requires explicit confirmation.
+
+The **Reconciliation** tab retains uploaded order and source rows. Filter
+**Overall Status** for **Review** and check **Review Notes**. Each difference
+is the signed TSAAREV total minus TSATAXN. **Explained by carryover** applies
+only to a full Box 1 difference. The four box tabs list qualifying transactions
+once per distinct CWID in each box. The summary shows the graduate and half-time
+indicators as reported. See [data checks and examples](../../query/AR/tax_1098t/README.md).
+
 ## Write-Off Activity Review (administrator)
 
-Under **Accounts Receivable**, `write_off_activity` accepts a local .xlsx or
+Under **Collections**, **Write-Off Activity Review** accepts a local .xlsx or
 .xlsm file. The first worksheet's column A contains CWIDs as values, optionally
 headed CWID. Store leading zeros as text. The app ignores other columns and
 blank rows. Select a new .xlsx path in an approved folder. TEST is the default.
@@ -908,7 +967,7 @@ See [activity SQL and examples](../../query/AR/activity/README.md).
 
 ## Historical Trends (administrator)
 
-Historical Trends is registered in Accounts Receivable for administrators. It
+Administrators can find **Historical Trends** under **Office**. It
 uses the same Banner data and Outputs blocks, colors, source switching, and busy
 blocking as 1305 recon, without Workday inputs. Upload one annual TGIACCD workbook
 or CSV per fiscal year, or select Run SQL from PROD Insights. Upload mode derives

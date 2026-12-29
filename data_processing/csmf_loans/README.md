@@ -1,6 +1,6 @@
 # CSMF Recon
 
-The `csmf_loans` workflow under Accounts Receivable reads
+The **Assistant Bursar → CSMF Recon** workflow (`csmf_loans`) reads
 Workday files, prepares loan activity, and saves FY opening balances. It does
 not complete a reconciliation. The owner confirmed this scope in
 [parent #24](https://github.com/JoshuaKosakowsky/HigherEd_Automation/issues/24),

@@ -5,7 +5,7 @@ from __future__ import annotations
 import queue
 from dataclasses import replace
 from pathlib import Path
-from typing import Callable
+from typing import Callable, Iterator
 
 from PySide6.QtCore import QDate, Qt, QTimer, Signal
 from PySide6.QtWidgets import (
@@ -25,6 +25,7 @@ from app.gui.services.execution import WorkflowExecutor
 from app.gui.services.parameters import parse_parameters
 from app.gui.services.system import open_path
 from app.gui.theme import button, card, label
+from app.gui.workflow_registry import POPULATION_INPUTS, TESTING_TYPE
 from shared.mines_paths import MinesPathError
 
 
@@ -52,6 +53,7 @@ class WorkflowDetailPage(QScrollArea):
         self, parent, definition: WorkflowDefinition, executor: WorkflowExecutor,
         go_home: Callable[[], None], authorize: Callable[[], bool] | None = None,
         is_administrator: bool = False,
+        manage_learned_makers: Callable[[], None] | None = None,
     ) -> None:
         super().__init__(parent)
         self.definition = definition
@@ -89,11 +91,16 @@ class WorkflowDetailPage(QScrollArea):
         ))
         if not definition.parameters:
             form_layout.addWidget(label("No files or additional inputs are needed. Review the details before running.", "muted"))
+        if definition.workflow_id == "check_scan_review" and is_administrator and manage_learned_makers:
+            manage = button("Manage learned makers", manage_learned_makers)
+            manage.setToolTip("Review and correct shared maker suggestions without starting a scan.")
+            form_layout.addWidget(manage, 0, Qt.AlignmentFlag.AlignLeft)
         input_groups = {}
-        for parameter in definition.parameters:
+        self._testing_forms = {}
+        self._active_parameters = definition.parameters
+        for parameter, parameter_layout, controls in self._form_fields(form_layout):
             if parameter.default_factory is not None:
                 parameter = replace(parameter, default=parameter.default_factory())
-            parameter_layout = form_layout
             if definition.workflow_id in {"graduate_contract_recon", "trends", "wf_mines_balance_recon"}:
                 group = ("Outputs" if parameter.key == "output_file" else
                          "W&F" if parameter.key == "wf_files" else
@@ -151,7 +158,7 @@ class WorkflowDetailPage(QScrollArea):
                 control = QPlainTextEdit("\n".join(str(name) for name in parameter.default or ()))
                 control.setFixedHeight(112)
                 field_label.setBuddy(control)
-            elif parameter.kind == ParameterKind.INTEGER:
+            elif parameter.kind == ParameterKind.INTEGER and parameter.required:
                 control = QSpinBox()
                 control.setRange(int(parameter.minimum if parameter.minimum is not None else -2147483648),
                                  int(parameter.maximum if parameter.maximum is not None else 2147483647))
@@ -168,9 +175,12 @@ class WorkflowDetailPage(QScrollArea):
                 field_label.setBuddy(control.options.buttons()[0])
             else:
                 control = QLineEdit(str(parameter.default) if parameter.default is not None else "")
+                if not parameter.required and parameter.kind in (ParameterKind.INTEGER, ParameterKind.PERCENT):
+                    control.setClearButtonEnabled(True)
+                    control.setPlaceholderText("Optional")
                 field_label.setBuddy(control)
             control.setAccessibleName(parameter.label)
-            self.inputs[parameter.key] = control
+            controls[parameter.key] = control
             if parameter.default_factory is not None:
                 self.parameter_defaults.track(parameter.key, control, parameter.default_factory)
             parameter_layout.addWidget(control)
@@ -261,6 +271,47 @@ class WorkflowDetailPage(QScrollArea):
         self.timer = QTimer(self)
         self.timer.setInterval(100)
         self.timer.timeout.connect(self._poll_result)
+        if self._testing_forms:
+            selector = self.inputs["testing_type"]
+            selector.options.buttonToggled.connect(self._select_testing_type)
+            self._select_testing_type(selector.options.checkedButton(), True)
+
+    def _form_fields(
+        self, form_layout: QVBoxLayout,
+    ) -> Iterator[tuple[ParameterDefinition, QVBoxLayout, dict[str, QWidget]]]:
+        if self.definition.workflow_id != "population_testing":
+            for parameter in self.definition.parameters:
+                yield parameter, form_layout, self.inputs
+            return
+
+        # Each type keeps its own paths, roster and defaults while switching.
+        yield TESTING_TYPE, form_layout, self.inputs
+        for name, fields in POPULATION_INPUTS.items():
+            panel = QWidget()
+            layout = QVBoxLayout(panel)
+            layout.setContentsMargins(0, 0, 0, 0)
+            layout.setSpacing(form_layout.spacing())
+            form_layout.addWidget(panel)
+            controls: dict[str, QWidget] = {}
+            self._testing_forms[name] = (panel, controls)
+            for parameter in fields:
+                yield parameter, layout, controls
+
+    def _select_testing_type(self, option: QRadioButton, checked: bool) -> None:
+        if not checked:
+            return
+        selected = option.text()
+        for name, (panel, _) in self._testing_forms.items():
+            panel.setVisible(name == selected)
+        _, controls = self._testing_forms[selected]
+        self.inputs = {"testing_type": self.inputs["testing_type"], **controls}
+        self._active_parameters = (TESTING_TYPE, *POPULATION_INPUTS[selected])
+        self.error.hide()
+        self.progress.hide()
+        self.output_path = None
+        self.output_button.hide()
+        self.folder_button.hide()
+        self.status_label.setText("Ready when you are. Review your inputs before starting.")
 
     @property
     def _source_control(self) -> QComboBox | None:
@@ -322,7 +373,7 @@ class WorkflowDetailPage(QScrollArea):
             key: control.toPlainText() if isinstance(control, QPlainTextEdit) else control.text()
             for key, control in self.inputs.items()
         }
-        definitions = self.definition.parameters
+        definitions = self._active_parameters
         if self._source_control is not None:
             source = self._source_control.currentData()
             if self._uses_prod_sql:
@@ -335,6 +386,8 @@ class WorkflowDetailPage(QScrollArea):
             parsed["refund_source" if self.refund_source is not None else "banner_source"] = source
             return parsed
         parsed = parse_parameters(definitions, values)
+        if self._testing_forms and parsed["sample_percent"] is None and parsed["students_per_environment"] is None:
+            raise ValueError("Enter a sample percentage or a student count per employee, or both.")
         if self.textbook_step is not None:
             parsed["step"] = self.textbook_step.currentData()
         return parsed
@@ -388,8 +441,10 @@ class WorkflowDetailPage(QScrollArea):
             form.addRow(label(self._source_heading, "field"), label(self._source_control.currentText()))
         if self.textbook_step is not None:
             form.addRow(label("Workflow step", "field"), label(self.textbook_step.currentText()))
-        for parameter in self.definition.parameters:
-            if parameter.key not in context.parameters:
+        for parameter in self._active_parameters:
+            if parameter.key not in context.parameters or (
+                self._testing_forms and context.parameters[parameter.key] is None
+            ):
                 continue
             value = context.parameters[parameter.key]
             text = "\n".join(str(item) for item in value) if isinstance(value, tuple) else str(value)

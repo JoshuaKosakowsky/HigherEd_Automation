@@ -2,6 +2,7 @@
 
 from datetime import date
 import io
+import json
 import os
 from pathlib import Path
 import subprocess
@@ -15,11 +16,17 @@ import cv2
 import numpy as np
 import pypdfium2 as pdf
 
-from shared.mines_paths import get_cashnet_copies_directory, get_papercut_scan_directory
+from shared.mines_paths import (
+    get_cashnet_copies_directory, get_controller_documents_directory, get_papercut_scan_directory,
+    get_shared_gui_access_path,
+)
+from app.gui.services.check_scanning import MakerAdminError, MakerCorrectionStore
 from app.gui.services.process import python_module_launch
 from workflows.check_scanning.detection import Box, Line, Mark, inspect_page
 from workflows.check_scanning.documents import inspect_pdf, page_count, page_pixels, redact_pdf
-from workflows.check_scanning.intake import ScanIntake, ScanQueue, decode_finding, output_name
+from workflows.check_scanning.intake import (
+    ScanIntake, ScanQueue, check_scan_output_directory, decode_finding, output_name, review_output_path,
+)
 
 
 def picture(check=False):
@@ -104,7 +111,7 @@ class CheckScanTests(unittest.TestCase):
     def index(self, intake):
         with patch("workflows.check_scanning.intake.monotonic", side_effect=[1, 4]):
             intake.poll()
-            self.assertFalse(self.queue.records(True))
+            self.assertFalse(intake.queue.records(True))
             intake.poll()
 
     def test_exact_business_paths_year_rollover_and_safe_names(self):
@@ -113,6 +120,10 @@ class CheckScanTests(unittest.TestCase):
         self.assertEqual(folder.relative_to(self.root).parts, ("GRP-Office of the Controller - Documents",
                          "Accounting", "Accounting (Shared)", "CASHIER", "CASHNet Copies", "FY26"))
         self.assertEqual(get_cashnet_copies_directory(self.day), folder.with_name("FY27"))
+        self.assertEqual(check_scan_output_directory(self.day), self.inbox / "Redacted")
+        get_controller_documents_directory().mkdir()
+        self.assertEqual(check_scan_output_directory(date(2026, 6, 30)), folder)
+        self.assertEqual(check_scan_output_directory(self.day), folder.with_name("FY27"))
         self.assertEqual(output_name("Example LLC", "000482"), "Example LLC - 000482.pdf")
         self.assertEqual(output_name("Example, Inc.", "000482"), "Example, Inc. - 000482.pdf")
         for name, number in (("../Other", "123"), ("A", "../other"), ("", "001"), ("A", "")):
@@ -129,6 +140,92 @@ class CheckScanTests(unittest.TestCase):
             self.assertLess(finding.marks[0].box.left, .22)
         self.assertEqual(inspect_page(0, [line("Pay to the order of", .1, .5)]).status, "Needs Review")
         self.assertEqual(inspect_page(0, [line("Invoice number 123456780", .1, .6)]).status, "Unrelated")
+
+    def test_check_header_is_local_to_the_face_on_a_full_sheet(self):
+        for offset in (0, .32, .65):
+            with self.subTest(offset=offset):
+                lines = [
+                    Line("North Shore Dental", Box(.08, offset+.02, .35, offset+.04)),
+                    Line("123 Example Street", Box(.08, offset+.05, .32, offset+.065)),
+                    Line("Sample City, CO", Box(.08, offset+.07, .27, offset+.085)),
+                    Line("No.000482", Box(.76, offset+.02, .9, offset+.04)),
+                    Line("PAY TO THE", Box(.08, offset+.12, .23, offset+.14)),
+                    Line("Recipient Foundation", Box(.08, offset+.15, .40, offset+.17)),
+                    Line("123456780 44000123456 000482", Box(.07, offset+.28, .83, offset+.30)),
+                ]
+                stub = .02 if offset else .62
+                lines.extend([
+                    Line("Backup Vendor LLC", Box(.08, stub, .35, stub+.02)),
+                    Line("Check #98765", Box(.75, stub, .91, stub+.02)),
+                ])
+                finding = inspect_page(1, lines)
+                self.assertEqual((finding.status, finding.issuer, finding.number),
+                                 ("Check", "North Shore Dental", "000482"))
+                self.assertEqual([(m.page, m.kind) for m in finding.marks], [(1, "MICR")])
+
+    def test_micr_corroborates_printed_serial_without_exporting_bank_fields(self):
+        serial = Line("000482", Box(.8, .08, .91, .12))
+        other = Line("776655", Box(.67, .18, .82, .21))
+        band = Box(.05, .78, .95, .84)
+        for text in ("⑆123456780⑆ 44000123456⑉ 482", "⑉0000482⑉ ⑆123456780⑆ 44000123456⑉",
+                     "12345678044000123456 000482"):
+            with self.subTest(text=text):
+                micr = Line(text, band)
+                self.assertEqual(inspect_page(0, [other, micr, serial]).number, "000482")
+                self.assertEqual(inspect_page(0, [micr]).number, "")
+                self.assertEqual(inspect_page(0, [micr, Line("048", serial.box)]).number, "")
+                for value in ("123456780", "44000123456", "0000"):
+                    finding = inspect_page(0, [micr, Line("No. " + value, serial.box)])
+                    self.assertEqual(finding.number, "")
+        for text in ("123456780 44000123456", "12345678044000123456000482",
+                     "123456781 44000123456 000482", "123456780 44000123456 000482 99"):
+            with self.subTest(unstructured=text):
+                self.assertEqual(inspect_page(0, [serial, other, Line(text, band)]).number, "")
+        self.assertEqual(inspect_page(0, [Line("000482", band)], (band,)).number, "")
+
+    def test_printed_number_labels_split_across_ocr_boxes_and_ambiguous_values(self):
+        band = Box(.06, .75, .91, .8)
+        context = [Line("Pay to the order of", Box(.06, .4, .4, .43))]
+        label = Box(.66, .1, .79, .14)
+        for text in ("CHK #000482", "Check No: 000482", "Cheque No. 000482", "No.000482", "#000482"):
+            self.assertEqual(inspect_page(0, context + [Line(text, label)], (band,)).number, "000482")
+        for box in (Box(.8, .1, .95, .14), Box(.67, .15, .78, .19)):
+            parts = [Line("CHECK NUMBER", label), Line("000482", box)]
+            self.assertEqual(inspect_page(0, context + parts, (band,)).number, "000482")
+            for other_label in ("Invoice", "Account", "Date"):
+                parts[0] = Line(other_label, label)
+                self.assertEqual(inspect_page(0, context + parts, (band,)).number, "")
+        conflicting = [Line("Check 4781", label), Line("Check 4782", Box(.66, .24, .81, .28))]
+        self.assertEqual(inspect_page(0, context + conflicting, (band,)).number, "")
+        self.assertEqual(inspect_page(0, context + [Line("Invoice Check #1234", label)], (band,)).number, "")
+
+    def test_maker_labels_names_and_exclusions(self):
+        context = [
+            Line("Pay to the order of", Box(.05, .4, .34, .45)),
+            Line("Recipient LLC", Box(.06, .48, .35, .52)),
+            Line("Example Credit Union", Box(.13, .2, .38, .24)),
+            Line("Example Bank, Inc.", Box(.18, .08, .4, .12)),
+        ]
+        band = Box(.07, .8, .94, .86)
+        name = Box(.05, .08, .31, .12)
+        for text, expected in (
+            ("Example Co., L.L.C.", "Example Co., L.L.C."),
+            ("Silver Creek School District", "Silver Creek School District"),
+            ("Maker:North Shore Dental", "North Shore Dental"),
+            ("Issued by Example Partnership", "Example Partnership"),
+            ("Payment Advice", ""), ("LLC", ""), ("Example LLC 44000123456", ""),
+        ):
+            self.assertEqual(inspect_page(0, context + [Line(text, name)], (band,)).issuer, expected)
+        value = Line("Taylor Sample", Box(.05, .14, .28, .18))
+        for lines in ([Line("Drawer:", name), value],
+                      [value, Line("P.O.Box 41", Box(.05, .19, .28, .23))]):
+            self.assertEqual(inspect_page(0, context + lines, (band,)).issuer, "Taylor Sample")
+        split = [Line("North Shore", name), Line("L.L.C.", Box(.32, .08, .41, .12))]
+        self.assertEqual(inspect_page(0, context + split, (band,)).issuer, "North Shore L.L.C.")
+        ambiguous = [Line("Acme LLC", name), Line("Other LLC", value.box)]
+        self.assertEqual(inspect_page(0, context + ambiguous, (band,)).issuer, "")
+        self.assertEqual(inspect_page(0, [Line("Acme LLC", name), Line("No.000482", value.box)]).status,
+                         "Unrelated")
 
     def test_stability_mixed_names_unrelated_restart_and_catchup(self):
         longname = "custom vendor packet.PDF"
@@ -158,6 +255,411 @@ class CheckScanTests(unittest.TestCase):
         self.assertEqual([r["name"] for r in self.queue.records()], ["broken.pdf"])
         self.assertEqual(self.source[:5], b"%PDF-")
 
+    def _maker_records(self, *makers, queue=None):
+        queue = queue or self.queue
+        source = packet(picture(True))
+        for i in range(len(makers)):
+            (queue.inbox / f"check-{i}.pdf").write_bytes(source + f"\n% copy {i}\n".encode())
+        readings = enumerate(makers, 1)
+
+        def recognize(_):
+            index, maker = next(readings)
+            lines = [
+                Line(f"Check #{index:06}", Box(.71, .07, .9, .12)),
+                Line("Pay to the order of", Box(.05, .35, .3, .4)),
+                Line("Authorized Signature", Box(.63, .68, .91, .74)),
+                Line("⑆123456780⑆ 44000123456", Box(.05, .82, .93, .88)),
+            ]
+            if maker:
+                lines.append(Line(f"Maker: {maker}", Box(.05, .07, .39, .12)))
+            return lines
+
+        self.index(ScanIntake(queue, recognize))
+        return sorted(queue.records(), key=lambda row: decode_finding(row).number)
+
+    def test_approved_maker_is_available_to_already_indexed_reviews_and_can_be_restored(self):
+        os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+        from PySide6.QtWidgets import QApplication
+        from app.gui.pages.check_scans import CheckReview
+
+        app = QApplication.instance() or QApplication([])
+        first, second = self._maker_records("N0rth Shore, L.L.C.", "N0RTH SHORE LLC")
+        approved = "North Shore LLC"
+        view = CheckReview(None, self.queue, first)
+        self.addCleanup(view.close)
+        view.issuer.setText(approved)
+        view.number.setText("000482")
+        view.confirm.click()
+        view.approve.click()
+        self.assertIsNotNone(view.filing)
+
+        reopened = ScanQueue(self.inbox, self.queue.database)
+        next_view = CheckReview(None, reopened, second)
+        self.addCleanup(next_view.close)
+        self.assertEqual(next_view.issuer.text(), approved)
+        self.assertEqual(next_view.number.text(), "000002")
+        self.assertTrue(next_view.destination.toPlainText().endswith("North Shore LLC - 000002.pdf"))
+        self.assertIn("Remembered", next_view.issuer.accessibleDescription())
+        self.assertFalse(next_view.approve.isEnabled())
+        next_view.confirm.click()
+        restore, = [action for action in next_view.issuer.actions() if action.text() == "Use scanned name"]
+        restore.trigger()
+        self.assertEqual(next_view.issuer.text(), "N0RTH SHORE LLC")
+        self.assertFalse(next_view.confirm.isChecked())
+        self.assertFalse(next_view.approve.isEnabled())
+        next_view.issuer.setText(approved)
+        next_view.confirm.click()
+        next_view.approve.click()
+        self.assertIsNotNone(next_view.filing)
+        app.processEvents()
+
+        # Accepting the suggestion doesn't teach it again. Withdraw its original source.
+        filed = next(row for row in reopened.records(True) if row["digest"] == first["digest"])
+        copies = reopened.filed_copies(filed["digest"])
+        reopened.correct_filing(filed, copies, lambda path: True)
+        self.assertEqual(reopened.maker_suggestions("N0rth Shore LLC"), ("N0rth Shore LLC", []))
+
+    def test_maker_corrections_handle_conflicts_refiling_and_failed_publication(self):
+        scanned = "Examp1e Services LLC"
+        first, second = self._maker_records(scanned, scanned)
+        marks = decode_finding(first).marks
+        north, south = "Example North LLC", "Example South LLC"
+        with patch("workflows.check_scanning.intake._publish_copy", side_effect=OSError("unavailable")):
+            with self.assertRaises(OSError):
+                self.queue.file(first, marks, north, "001")
+        self.assertEqual(self.queue.maker_suggestions(scanned), (scanned, []))
+
+        self.queue.file(first, marks, north, "001")
+        self.assertEqual(self.queue.maker_suggestions(scanned), (north, [north]))
+        self.assertEqual(self.queue.maker_suggestions("Examp1e Services Inc")[0], "Examp1e Services Inc")
+        # Recovering a receipt does not publish or remember the supplied new name.
+        self.queue.file(first, marks, south, "003")
+        self.assertEqual(self.queue.maker_suggestions(scanned), (north, [north]))
+
+        self.queue.file(second, marks, south, "002", suggested_issuer=north)
+        self.assertEqual(self.queue.maker_suggestions(scanned), (scanned, [north, south]))
+        filed = next(row for row in self.queue.records(True) if row["digest"] == first["digest"])
+        self.queue.file(filed, marks, south, "001")
+        self.assertEqual(self.queue.maker_suggestions(scanned), (south, [south]))
+        self.assertEqual(decode_finding(filed).issuer, scanned)
+
+    def test_missing_maker_offers_manual_completion_only_and_skips_do_not_teach(self):
+        os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+        from PySide6.QtWidgets import QApplication
+        from app.gui.pages.check_scans import CheckReview
+
+        app = QApplication.instance() or QApplication([])
+        first, second, third = self._maker_records("", "", "")
+        marks = decode_finding(first).marks
+        self.queue.file(first, marks, "North Shore Dental", "001")
+        self.queue.file(second, marks, "Example 44000123456", "002")
+        view = CheckReview(None, self.queue, third)
+        self.addCleanup(view.close)
+        self.assertEqual(view.issuer.text(), "")
+        completer = view.issuer.completer()
+        completer.setCompletionPrefix("nor")
+        self.assertEqual(completer.currentCompletion(), "North Shore Dental")
+        view.issuer.setText("Skipped LLC")
+        view.skip()
+        app.processEvents()
+        self.assertEqual(self.queue.maker_suggestions(""), ("", ["North Shore Dental"]))
+
+    def test_shared_makers_publish_existing_corrections_and_withdraw_without_copying_receipts(self):
+        from app.gui.pages import check_scans
+
+        access = get_shared_gui_access_path()
+        access.parent.mkdir(parents=True)
+        access.write_bytes(b'{"policy":"untouched"}')
+        other = ScanQueue(self.root / "other", self.root / "other.db", maker_directory=access.parent)
+        other.inbox.mkdir()
+        scanned, approved = "N0RTH SHORE LLC", "North Shore LLC"
+        second, = self._maker_records(scanned, queue=other)
+        first, = self._maker_records("N0rth Shore, L.L.C.")
+        self.queue.file(first, decode_finding(first).marks, approved, "000482")
+        self.assertEqual(other.maker_suggestions(scanned), (scanned, []))
+
+        # Launching review with an existing queue publishes its old corrections.
+        with (patch.object(check_scans, "QApplication"), patch.object(check_scans, "apply_theme"),
+              patch.object(check_scans, "queue_path", return_value=self.queue.database),
+              patch.object(check_scans, "CheckInbox") as inbox):
+            self.assertEqual(check_scans.main(), 0)
+        writer, = inbox.call_args.args
+        snapshot, = access.parent.glob("check_makers.*.json")
+        self.assertRegex(snapshot.name, r"^check_makers\.[0-9a-f]{32}\.json$")
+        self.assertEqual(json.loads(snapshot.read_bytes()), {
+            "version": 1, "corrections": [{"detected": "n0rth shore llc", "approved": approved}],
+        })
+        self.assertEqual(other.maker_suggestions(decode_finding(second).issuer), (approved, [approved]))
+        self.assertEqual(other.maker_suggestions(""), ("", [approved]))
+        self.assertEqual(other.filed_copies(first["digest"]), {})
+        other.file(second, decode_finding(second).marks, approved, "000483", suggested_issuer=approved)
+        self.assertEqual(list(access.parent.glob("check_makers.*.json")), [snapshot])
+
+        with patch("workflows.check_scanning.maker_sharing.os.replace") as replace:
+            writer = ScanQueue(self.inbox, writer.database, maker_directory=access.parent)
+            replace.assert_not_called()
+        filed, = writer.records(True)
+        writer.correct_filing(filed, writer.filed_copies(filed["digest"]), lambda _: True)
+        self.assertEqual(json.loads(snapshot.read_bytes())["corrections"], [])
+        self.assertEqual(other.maker_suggestions(scanned), (scanned, []))
+        self.assertEqual(access.read_bytes(), b'{"policy":"untouched"}')
+
+    def test_independent_cashiers_sync_conflicting_corrections_and_refiling(self):
+        # Simulate two PCs approving while offline, then exchanging their files.
+        left, right = self.root / "left", self.root / "right"
+        left.mkdir()
+        right.mkdir()
+        writer = ScanQueue(self.inbox, self.queue.database, maker_directory=left)
+        other = ScanQueue(self.root / "other", self.root / "other.db", maker_directory=right)
+        other.inbox.mkdir()
+        scanned, north, south = "Examp1e Services LLC", "Example North LLC", "Example South LLC"
+        first, = self._maker_records(scanned, queue=writer)
+        second, = self._maker_records(scanned, queue=other)
+        marks = decode_finding(first).marks
+        with patch("workflows.check_scanning.intake._publish_copy", side_effect=OSError):
+            with self.assertRaises(OSError):
+                writer.file(first, marks, north, "001")
+        self.assertFalse(list(left.iterdir()))
+        writer.file(first, marks, north, "001")
+        other.file(second, marks, south, "002")
+        a, = left.iterdir()
+        b, = right.iterdir()
+        self.assertNotEqual(a.name, b.name)
+        (left / b.name).write_bytes(b.read_bytes())
+        (right / a.name).write_bytes(a.read_bytes())
+        for queue in (writer, other):
+            self.assertEqual(queue.maker_suggestions(scanned), (scanned, [north, south]))
+
+        filed, = writer.records(True)
+        writer.file(filed, marks, south, "001")
+        self.assertEqual((left / b.name).read_bytes(), b.read_bytes())
+        (right / a.name).write_bytes(a.read_bytes())
+        self.assertEqual(other.maker_suggestions(scanned), (south, [south]))
+        writer.correct_filing(filed, writer.filed_copies(filed["digest"]), lambda _: True)
+        (right / a.name).write_bytes(a.read_bytes())
+        self.assertEqual(other.maker_suggestions(scanned), (south, [south]))
+
+    def test_missing_or_unwritable_maker_folder_preserves_local_filing_and_retries(self):
+        folder = get_shared_gui_access_path().parent
+        writer = ScanQueue(self.inbox, self.queue.database, maker_directory=folder)
+        scanned, approved = "Examp1e Services LLC", "Example Services LLC"
+        first, = self._maker_records(scanned)
+        saved = writer.file(first, decode_finding(first).marks, approved, "001")
+        self.assertTrue(saved.output.is_file())
+        self.assertEqual(writer.maker_suggestions(scanned), (approved, [approved]))
+        self.assertTrue(writer.maker_share.warning)
+        self.assertFalse(folder.exists())
+
+        folder.mkdir(parents=True)
+        self.assertEqual(writer.maker_suggestions(scanned), (approved, [approved]))
+        self.assertFalse(writer.maker_share.warning)
+        snapshot, = folder.iterdir()
+        previous = snapshot.read_bytes()
+        filed, = writer.records(True)
+        with patch("workflows.check_scanning.maker_sharing.os.replace", side_effect=PermissionError):
+            writer.correct_filing(filed, writer.filed_copies(filed["digest"]), lambda _: True)
+            self.assertEqual(writer.maker_suggestions(scanned), (scanned, []))
+            self.assertTrue(writer.maker_share.warning)
+            self.assertEqual(snapshot.read_bytes(), previous)
+            self.assertEqual(list(folder.iterdir()), [snapshot])
+        writer.maker_suggestions(scanned)
+        self.assertFalse(writer.maker_share.warning)
+        self.assertEqual(json.loads(snapshot.read_bytes())["corrections"], [])
+
+    def test_bad_shared_maker_files_are_preserved_and_do_not_hide_valid_files(self):
+        folder = get_shared_gui_access_path().parent
+        folder.mkdir(parents=True)
+        writer = ScanQueue(self.inbox, self.queue.database, maker_directory=folder)
+        scanned, approved = "Examp1e Services LLC", "Example Services LLC"
+        first, = self._maker_records(scanned)
+        writer.file(first, decode_finding(first).marks, approved, "001")
+        other = ScanQueue(self.inbox, self.root / "peer.db", maker_directory=folder)
+        damaged = folder / f"check_makers.{'1' * 32}.json"
+        for content in (b"{", b'{"version":2,"corrections":[]}', json.dumps({
+            "version": 1, "corrections": [{"detected": "examp1e services llc", "approved": "Example 44000123456"}],
+        }).encode()):
+            damaged.write_bytes(content)
+            self.assertEqual(other.maker_suggestions(scanned), (approved, [approved]))
+            self.assertTrue(other.maker_share.warning)
+            self.assertEqual(damaged.read_bytes(), content)
+        damaged.unlink()
+        self.assertEqual(other.maker_suggestions(scanned), (approved, [approved]))
+        self.assertFalse(other.maker_share.warning)
+        writer.maker_share.path.write_bytes(b'{"version":2}')
+        reopened = ScanQueue(self.inbox, self.queue.database, maker_directory=folder)
+        self.assertEqual(reopened.maker_suggestions(scanned), (approved, [approved]))
+        self.assertTrue(reopened.maker_share.warning)
+        self.assertEqual(writer.maker_share.path.read_bytes(), b'{"version":2}')
+
+    def _maker_admin_queue(self):
+        access = get_shared_gui_access_path()
+        access.parent.mkdir(parents=True)
+        access.write_text(json.dumps({
+            "schemaVersion": 3, "metadata": {"ownerLogin": "owner"},
+            "views": {"administrator": {"workflows": ["*"]}, "cashier": {"workflows": ["check_scan_review"]}},
+            "users": {
+                "owner": {"displayName": "Owner", "jobTitle": "Manager", "view": "administrator"},
+                "admin": {"displayName": "Admin", "jobTitle": "Manager", "view": "administrator"},
+                "staff": {"displayName": "Staff", "jobTitle": "Cashier", "view": "cashier"},
+            },
+        }), encoding="utf-8")
+        self.queue = ScanQueue(self.inbox, self.queue.database, maker_directory=access.parent)
+        return MakerCorrectionStore(access, "admin")
+
+    def test_admin_maker_edits_deletions_and_restores_apply_to_local_and_peer_queues(self):
+        store = self._maker_admin_queue()
+        access = get_shared_gui_access_path()
+        policy = access.read_bytes()
+        peer = ScanQueue(self.inbox, self.root / "peer.db", maker_directory=access.parent)
+        scanned, wrong, correct = "N0rth Shore, L.L.C.", "North Shroe LLC", "North Shore LLC"
+        first, second = self._maker_records(scanned, scanned)
+        saved = self.queue.file(first, decode_finding(first).marks, wrong, "001")
+        pair = ("n0rth shore llc", wrong)
+        self.assertEqual(store.load(), {pair: wrong})
+        snapshot = self.queue.maker_share.path.read_bytes()
+        store.save(pair, wrong, correct)
+        self.assertEqual(store.load(), {pair: correct})
+        for queue in (self.queue, peer):
+            self.assertEqual(queue.maker_suggestions(scanned), (correct, [correct]))
+
+        store.save(pair, correct, None)
+        self.assertEqual(store.load(), {pair: None})
+        self.assertEqual(self.queue.maker_share.path.read_bytes(), snapshot)
+        # A cashier approving the same mistake again republishes the original pair.
+        self.queue.maker_share.path.unlink()
+        self.queue.file(second, decode_finding(second).marks, wrong, "002")
+        self.assertEqual(self.queue.maker_share.path.read_bytes(), snapshot)
+        for queue in (self.queue, peer):
+            self.assertEqual(queue.maker_suggestions(scanned), (scanned, []))
+
+        store.save(pair, None, wrong)
+        for queue in (self.queue, peer):
+            self.assertEqual(queue.maker_suggestions(scanned), (wrong, [wrong]))
+        self.assertTrue(saved.output.is_file())
+        self.assertEqual(access.read_bytes(), policy)
+
+    def test_admin_maker_changes_target_one_pair_and_preserve_manual_completion(self):
+        store = self._maker_admin_queue()
+        scanned, north, south = "Examp1e Services LLC", "Example North LLC", "Example South LLC"
+        first, second, blank = self._maker_records(scanned, scanned, "")
+        for number, row, name in (("001", first, north), ("002", second, south), ("003", blank, north)):
+            self.queue.file(row, decode_finding(row).marks, name, number)
+        self.assertEqual(self.queue.maker_suggestions(scanned), (scanned, [north, south]))
+        store.save(("examp1e services llc", north), north, None)
+        self.assertEqual(self.queue.maker_suggestions(scanned), (south, [north, south]))
+        store.save(("", north), north, "Example East LLC")
+        self.assertEqual(self.queue.maker_suggestions(""), ("", ["Example East LLC", south]))
+
+    def test_admin_maker_store_rejects_stale_invalid_and_unauthorized_changes(self):
+        store = self._maker_admin_queue()
+        access = get_shared_gui_access_path()
+        first, = self._maker_records("Examp1e Services LLC")
+        self.queue.file(first, decode_finding(first).marks, "Example LLC", "001")
+        pair, = store.load()
+        corrected = "Example Services LLC"
+        store.save(pair, pair[1], corrected)
+        with self.assertRaises(MakerAdminError):
+            store.save(pair, pair[1], None)
+        for invalid in ("", "Example 44000123456", "Bad/Name"):
+            with self.subTest(invalid=invalid), self.assertRaises(MakerAdminError):
+                store.save(pair, corrected, invalid)
+        with patch("os.replace", side_effect=PermissionError), self.assertRaises(MakerAdminError):
+            store.save(pair, corrected, None)
+        self.assertEqual(store.load(), {pair: corrected})
+
+        policy = json.loads(access.read_bytes())
+        policy["users"]["admin"]["active"] = False
+        access.write_text(json.dumps(policy), encoding="utf-8")
+        for denied in (store, MakerCorrectionStore(access, "staff")):
+            with self.assertRaises(MakerAdminError):
+                denied.load()
+            with self.assertRaises(MakerAdminError):
+                denied.save(pair, corrected, None)
+        self.assertEqual(MakerCorrectionStore(access, "owner").load(), {pair: corrected})
+
+    def test_admin_maker_save_respects_another_writer_and_withdrawn_sources(self):
+        store = self._maker_admin_queue()
+        folder = get_shared_gui_access_path().parent
+        first, = self._maker_records("Examp1e Services LLC")
+        self.queue.file(first, decode_finding(first).marks, "Example LLC", "001")
+        pair, = store.load()
+        lock = folder / ".check_makers.admin.lock"
+        lock.touch()
+        with self.assertRaises(MakerAdminError):
+            store.save(pair, pair[1], None)
+        self.assertTrue(lock.exists())
+        lock.unlink()
+        store.save(pair, pair[1], "Example Services LLC")
+
+        # The last source disappears while another administrator is editing.
+        filed, = self.queue.records(True)
+        self.queue.correct_filing(filed, self.queue.filed_copies(filed["digest"]), lambda _: True)
+        self.assertEqual(store.load(), {})
+        self.assertEqual(self.queue.maker_suggestions("Examp1e Services LLC"), ("Examp1e Services LLC", []))
+        previous = (folder / "check_makers.admin.json").read_bytes()
+        with self.assertRaises(MakerAdminError):
+            store.save(pair, "Example Services LLC", None)
+        self.assertEqual((folder / "check_makers.admin.json").read_bytes(), previous)
+        self.assertFalse(lock.exists())
+        self.assertFalse(list(folder.glob(".check_makers.*.tmp")))
+
+    def test_unreadable_admin_maker_decisions_suppress_suggestions_without_overwriting(self):
+        store = self._maker_admin_queue()
+        scanned = "Examp1e Services LLC"
+        first, = self._maker_records(scanned)
+        self.queue.file(first, decode_finding(first).marks, "Example LLC", "001")
+        pair, = store.load()
+        decisions = get_shared_gui_access_path().with_name("check_makers.admin.json")
+        decisions.write_bytes(b"{")
+        self.assertEqual(self.queue.maker_suggestions(scanned), (scanned, []))
+        self.assertTrue(self.queue.maker_share.warning)
+        with self.assertRaises(MakerAdminError):
+            store.load()
+        with self.assertRaises(MakerAdminError):
+            store.save(pair, pair[1], None)
+        self.assertEqual(decisions.read_bytes(), b"{")
+
+    def test_legacy_checks_refresh_fields_once_without_changing_filing_or_marks(self):
+        for i, name in enumerate(("current.pdf", "filed.pdf", "unrelated.pdf")):
+            (self.inbox / name).write_bytes(packet(picture(True)) + f"\n%{i}\n".encode())
+        band = Line("123456780 44000123456 000482", Box(.05, .8, .92, .85))
+        self.index(ScanIntake(self.queue, lambda _: [band]))
+        old = decode_finding(self.queue.records()[0])
+        with self.queue.connect() as db:
+            db.execute("UPDATE scans SET finding=json_remove(finding, '$.field_version')")
+            db.execute("UPDATE scans SET status='Filed' WHERE name='filed.pdf'")
+            db.execute("UPDATE scans SET status='Unrelated' WHERE name='unrelated.pdf'")
+
+        calls = []
+        def recognize(image):
+            calls.append(None)
+            return [
+                band, Line("North Shore Services", Box(.05, .05, .34, .10)),
+                Line("CHK No. 000482", Box(.75, .05, .92, .10)),
+                Line("Authorized Signature", Box(.66, .6, .86, .63)),
+            ]
+
+        intake = ScanIntake(self.queue, recognize)
+        with patch("workflows.check_scanning.intake.monotonic", side_effect=[1, 4, 7, 10]):
+            intake.poll()
+            intake.poll()
+            restarted = ScanIntake(self.queue, recognize)
+            restarted.poll()
+            restarted.poll()
+        self.assertEqual(len(calls), 2)
+        records = {record["name"]: record for record in self.queue.records(True)}
+        self.assertEqual({name: row["status"] for name, row in records.items()}, {
+            "current.pdf": "Check", "filed.pdf": "Filed", "unrelated.pdf": "Unrelated",
+        })
+        self.assertEqual(decode_finding(records["unrelated.pdf"]), old)
+        for name in ("current.pdf", "filed.pdf"):
+            row = records[name]
+            finding = decode_finding(row)
+            self.assertEqual((finding.issuer, finding.number), ("North Shore Services", "000482"))
+            self.assertEqual(finding.marks, old.marks)
+            self.assertNotIn("123456780", row["finding"])
+            self.assertNotIn("44000123456", row["finding"])
+
     def test_local_ocr_named_fields_and_permanent_filing(self):
         name = "changed by cashier.pdf"
         (self.inbox / name).write_bytes(self.source)
@@ -168,9 +670,8 @@ class CheckScanTests(unittest.TestCase):
         self.assertEqual(finding.number, "000482")
         self.assertIn("Example Company", finding.issuer)
         self.assertEqual({(m.page, m.kind) for m in finding.marks}, {(1,"MICR"),(1,"Signature")})
-        shared = get_cashnet_copies_directory(self.day)
-        shared.mkdir(parents=True)
-        folder = self.home / "Documents" / "Tests"
+        get_controller_documents_directory().mkdir()
+        folder = get_cashnet_copies_directory(date.today())
         self.assertFalse(folder.exists())
         with self.assertRaisesRegex(ValueError, "signature"):
             self.queue.file(record, [finding.marks[0]], finding.issuer, finding.number)
@@ -185,7 +686,7 @@ class CheckScanTests(unittest.TestCase):
         folder.rmdir()
         target = self.queue.file(record, finding.marks, finding.issuer, finding.number).output
         self.assertEqual(target, collision)
-        self.assertEqual(list(shared.iterdir()), [])
+        self.assertFalse((self.inbox / "Redacted").exists())
         data = target.read_bytes()
         self.assertEqual(page_count(data), 2)
         self.assertEqual((self.inbox/name).read_bytes(), self.source)
@@ -208,6 +709,28 @@ class CheckScanTests(unittest.TestCase):
         self.assertEqual(self.queue.file(record, finding.marks, finding.issuer, finding.number).output, target)
         self.assertEqual(list(folder.iterdir()), [target])
 
+    def test_destination_change_requires_review_and_preserves_prior_fiscal_receipts(self):
+        original = self.inbox / "packet.pdf"
+        original.write_bytes(self.source)
+        self.index(ScanIntake(self.queue, lambda _: []))
+        record, = self.queue.records()
+        marks = [Mark(1, kind, Box(.25, .5, .8, .9)) for kind in ("MICR", "Signature")]
+        proposed = review_output_path(record, "Example LLC", "001")
+        self.assertEqual(proposed.parent, self.inbox / "Redacted")
+        self.assertFalse(proposed.parent.exists())
+        get_controller_documents_directory().mkdir()
+        with self.assertRaisesRegex(ValueError, "destination changed"):
+            self.queue.file(record, marks, "Example LLC", "001", expected_output=proposed)
+        with patch("workflows.check_scanning.intake.date") as clock:
+            clock.today.return_value = date(2026, 6, 30)
+            filing = self.queue.file(record, marks, "Example LLC", "001")
+            self.assertEqual(filing.output.parent.name, "FY26")
+            clock.today.return_value = self.day
+            self.assertEqual(check_scan_output_directory().name, "FY27")
+            self.assertEqual(self.queue.original_for_recycling(filing), original)
+        self.assertTrue(filing.output.is_file())
+        self.assertFalse(proposed.exists())
+
     def test_changed_source_and_invalid_geometry(self):
         path = self.inbox / "packet.pdf"
         path.write_bytes(self.source)
@@ -218,6 +741,49 @@ class CheckScanTests(unittest.TestCase):
             self.queue.source(record)
         with self.assertRaises(ValueError):
             redact_pdf(self.source, [Mark(0, "MICR", Box(.2,.3,.1,.4))], io.BytesIO())
+
+    def test_skipped_scan_must_still_match_the_reviewed_pdf_and_pending_status(self):
+        original = self.inbox / "skip.pdf"
+        original.write_bytes(self.source)
+        self.index(ScanIntake(self.queue, lambda _: []))
+        record, = self.queue.records()
+        digest = record["digest"]
+        self.assertEqual(self.queue.skipped_for_recycling(original.name, digest), original)
+        original.write_bytes(self.source + b"\n% different scan\n")
+        with self.assertRaisesRegex(ValueError, "original scan changed"):
+            self.queue.skipped_for_recycling(original.name, digest)
+        original.write_bytes(self.source)
+        self.queue.mark_unrelated(record)
+        with self.assertRaisesRegex(ValueError, "no longer pending"):
+            self.queue.skipped_for_recycling(original.name, digest)
+        self.assertTrue(original.exists())
+
+    def test_batch_keeps_original_if_files_change_while_verifying_later_scans(self):
+        first = self.inbox / "first.pdf"
+        later = self.inbox / "later.pdf"
+        first.write_bytes(self.source)
+        later.write_bytes(self.source + b"\n% another scan\n")
+        self.index(ScanIntake(self.queue, lambda _: []))
+        records = {row["name"]: row for row in self.queue.records()}
+        marks = [Mark(1, kind, Box(.25, .5, .8, .9)) for kind in ("MICR", "Signature")]
+        filing = self.queue.file(records[first.name], marks, "Example LLC", "001")
+        verify = self.queue.skipped_for_recycling
+        for path in (first, filing.output):
+            with self.subTest(path=path):
+                original = path.read_bytes()
+
+                def replace_during_batch(name, digest):
+                    path.write_bytes(b"new file")
+                    return verify(name, digest)
+
+                with patch.object(self.queue, "skipped_for_recycling", side_effect=replace_during_batch):
+                    ready, kept = self.queue.recycling_batch(
+                        {first.name: filing}, {later.name: records[later.name]["digest"]},
+                    )
+                self.assertEqual(ready, [later])
+                self.assertEqual(len(kept), 1)
+                self.assertIn(first.name, kept[0])
+                path.write_bytes(original)
 
     def test_recycling_requires_the_approved_original_and_redacted_copy(self):
         original = self.inbox / "packet.pdf"
@@ -342,7 +908,7 @@ class CheckScanTests(unittest.TestCase):
                 watch.main()
             instance, = poll.call_args.args
             self.assertEqual(instance.queue.inbox, self.inbox)
-            self.assertEqual(instance.queue.database.name, "pilot-queue.sqlite3")
+            self.assertEqual(instance.queue.database.name, "queue.sqlite3")
             self.assertTrue(instance.queue.database.is_file())
 
     def test_missing_renderer_shows_setup_instructions(self):
@@ -430,8 +996,10 @@ assert not ctypes.windll.kernel32.GetConsoleWindow()
         with patch.dict(os.environ, {"LOCALAPPDATA": str(self.root / "profile")}):
             view = CheckInbox(self.queue)
             try:
-                self.assertEqual(view.listing.count(), 0)
+                self.assertEqual(view.listing.rowCount(), 0)
                 self.assertFalse(view.open_button.isEnabled())
+                self.assertFalse(view.select_shown_button.isEnabled())
+                self.assertFalse(view.clear_selection_button.isEnabled())
                 self.assertIn("Watching for new scans", view.status.text())
                 self.assertNotIn(
                     "Enable scanning at sign-in",
@@ -461,6 +1029,184 @@ assert not ctypes.windll.kernel32.GetConsoleWindow()
         self.assertGreater(band.box.right, (x+pitch*12+75)/1000)
         self.assertGreater(band.box.top, .3)
 
+    def test_queue_opens_maximized_review_with_resizable_window_controls(self):
+        os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+        from PySide6.QtCore import QEventLoop, QTimer, Qt
+        from PySide6.QtWidgets import QApplication
+        from app.gui.pages.check_scans import CheckInbox, CheckReview
+
+        app = QApplication.instance() or QApplication([])
+        (self.inbox / "window.pdf").write_bytes(self.source)
+        self.index(ScanIntake(self.queue, lambda _: []))
+        with patch("app.gui.pages.check_scans.start_check_scan_process"):
+            inbox = CheckInbox(self.queue)
+        self.addCleanup(inbox.close)
+        controls = Qt.WindowType.WindowMinMaxButtonsHint | Qt.WindowType.WindowCloseButtonHint
+        self.assertEqual(inbox.windowFlags() & controls, controls)
+        observed = {}
+
+        def inspect_review():
+            view = app.activeModalWidget()
+            try:
+                app.processEvents(QEventLoop.ProcessEventsFlag.AllEvents, 100)
+                observed["review"] = isinstance(view, CheckReview)
+                observed["controls"] = view.windowFlags() & controls
+                observed["maximized"] = view.isMaximized() and not view.isFullScreen()
+                # Fractional display scaling can round a frame edge by one logical pixel.
+                screen = view.screen().availableGeometry()
+                observed["fills_screen"] = view.frameGeometry().contains(screen.adjusted(1, 1, -1, -1))
+                view.showNormal()
+                app.processEvents()
+                height = view.height()
+                view.resize(view.width(), height + 25)
+                observed["resized"] = view.height() == height + 25
+                view.showMinimized()
+                observed["minimized"] = view.isMinimized()
+                view.showNormal()
+                app.processEvents()
+                observed["restored"] = not view.isMinimized() and not view.isMaximized()
+                view.showMaximized()
+                observed["remaximized"] = view.isMaximized()
+                observed["zoom"] = view.zoom_label.text()
+            finally:
+                view.reject()
+
+        def open_review():
+            inbox.select_shown()
+            QTimer.singleShot(0, inspect_review)
+            inbox.open_button.click()
+            inbox.reject()
+
+        QTimer.singleShot(0, open_review)
+        inbox.exec()
+        self.assertEqual(observed, {
+            "review": True, "controls": controls, "maximized": True, "fills_screen": True,
+            "resized": True, "minimized": True, "restored": True, "remaximized": True, "zoom": "100%",
+        })
+
+    def _resized_review(self, app, record):
+        from app.gui.pages.check_scans import CheckReview
+
+        view = CheckReview(None, self.queue, record, Path(record["name"]), "Reviewing 2 of 3")
+        self.addCleanup(view.close)
+        view.issuer.setText("Example Company " * 9)
+        view.number.setText("000482")
+        view.marks = [Mark(0, "MICR", Box(.1, .8, .9, .9)), Mark(0, "Signature", Box(.6, .5, .9, .7))]
+        view.show_page(1)
+        view.show()
+        app.processEvents()
+        view.showNormal()
+        view.resize(900, 620)
+        app.processEvents()
+        return view
+
+    def test_review_keeps_long_names_and_filing_controls_usable_when_resized(self):
+        os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+        from PySide6.QtWidgets import QApplication, QPushButton
+        from app.gui.pages.check_scans import ScanName
+        from app.gui.theme import apply_theme
+
+        app = QApplication.instance() or QApplication([])
+        apply_theme(app)
+        name = "scan_" + "W" * 100 + "_001.pdf"
+        (self.inbox / name).write_bytes(self.source)
+        self.index(ScanIntake(self.queue, lambda _: []))
+        record, = self.queue.records()
+        view = self._resized_review(app, record)
+
+        names = view.findChildren(ScanName)
+        self.assertEqual({item.toolTip() for item in names}, {name, f"Saved {name}"})
+        for item in names:
+            self.assertTrue(item.text().endswith("_001.pdf"))
+            self.assertLess(len(item.text()), len(name))
+        self.assertTrue(view.destination.isReadOnly())
+        self.assertTrue(view.destination.toPlainText().endswith(" - 000482.pdf"))
+        scrollbar = view.destination.verticalScrollBar()
+        self.assertGreater(scrollbar.maximum(), 0)
+        self.assertEqual(scrollbar.value(), scrollbar.maximum())
+        self.assertTrue(view.confirm.isEnabled())
+        self.assertFalse(view.confirm.visibleRegion().isEmpty())
+        self.assertFalse(view.approve.isEnabled())
+        tools = {button.accessibleName() for button in view.findChildren(QPushButton)}
+        self.assertTrue({"Previous page", "Next page", "Zoom in", "Zoom out"} <= tools)
+
+    def test_review_confirmation_stays_visible_at_each_interface_zoom(self):
+        os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+        from PySide6.QtWidgets import QApplication, QScrollArea
+        from app.gui.theme import apply_theme
+
+        app = QApplication.instance() or QApplication([])
+        self.addCleanup(apply_theme, app)
+        (self.inbox / "review.pdf").write_bytes(self.source)
+        self.index(ScanIntake(self.queue, lambda _: []))
+        record, = self.queue.records()
+
+        for zoom in (75, 85, 100, 115, 125, 150):
+            with self.subTest(zoom=zoom):
+                apply_theme(app, zoom_percent=zoom)
+                view = self._resized_review(app, record)
+                details = next(area for area in view.findChildren(QScrollArea)
+                               if area.isAncestorOf(view.issuer))
+                scroll = details.verticalScrollBar()
+                for position in (scroll.minimum(), scroll.maximum()):
+                    scroll.setValue(position)
+                    app.processEvents()
+                    for control in (view.confirm, view.approve):
+                        self.assertEqual(control.visibleRegion().boundingRect(), control.rect())
+
+                self.assertTrue(view.confirm.isEnabled())
+                self.assertFalse(view.approve.isEnabled())
+                view.confirm.click()
+                self.assertTrue(view.approve.isEnabled())
+                view.number.setText("000483")
+                self.assertFalse(view.confirm.isChecked())
+                self.assertFalse(view.approve.isEnabled())
+                view.close()
+
+    def test_preview_ctrl_wheel_and_normal_scroll(self):
+        os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+        from PySide6.QtCore import QPoint, QPointF, Qt
+        from PySide6.QtGui import QWheelEvent
+        from PySide6.QtWidgets import QApplication
+        from app.gui.pages.check_scans import CheckReview
+
+        app = QApplication.instance() or QApplication([])
+        (self.inbox / "zoom.pdf").write_bytes(self.source)
+        self.index(ScanIntake(self.queue, lambda _: []))
+        record, = self.queue.records()
+        view = CheckReview(None, self.queue, record)
+        self.addCleanup(view.close)
+        view.show()
+        app.processEvents()
+        self.assertEqual(view.zoom_label.text(), "100%")
+        self.assertEqual(view.canvas.scale, 1.0)
+        view.scroll.setFixedSize(400, 280)
+        app.processEvents()
+        viewport = view.scroll.viewport()
+        anchor = viewport.rect().center()
+
+        def wheel(widget, delta, modifiers):
+            local = widget.mapFrom(viewport, anchor)
+            event = QWheelEvent(QPointF(local), QPointF(viewport.mapToGlobal(anchor)),
+                                QPoint(), QPoint(0, delta), Qt.MouseButton.NoButton,
+                                modifiers, Qt.ScrollPhase.NoScrollPhase, False)
+            QApplication.sendEvent(widget, event)
+            app.processEvents()
+
+        wheel(viewport, -120, Qt.KeyboardModifier.NoModifier)
+        self.assertGreater(view.scroll.verticalScrollBar().value(), 0)
+        self.assertEqual(view.canvas.scale, 1.0)
+        before = view.canvas.mapFrom(viewport, anchor) / view.canvas.scale
+        wheel(view.canvas, 120, Qt.KeyboardModifier.ControlModifier)
+        self.assertGreater(view.canvas.scale, 1.0)
+        after = view.canvas.mapFrom(viewport, anchor) / view.canvas.scale
+        self.assertLessEqual((before - after).manhattanLength(), 2)
+        wheel(viewport, -120, Qt.KeyboardModifier.ControlModifier)
+        self.assertAlmostEqual(view.canvas.scale, 1.0)
+        view.canvas.fit()
+        self.assertLessEqual(view.canvas.height(), viewport.height())
+        self.assertLessEqual(view.canvas.width(), viewport.width())
+
     def test_cashier_draw_move_resize_undo_and_preview(self):
         os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
         from PySide6.QtCore import QPoint, Qt
@@ -475,8 +1221,8 @@ assert not ctypes.windll.kernel32.GetConsoleWindow()
         view = CheckReview(None, self.queue, record)
         view.issuer.setText("Example LLC")
         view.number.setText("000482")
-        target = self.home / "Documents" / "Tests" / "Example LLC - 000482.pdf"
-        self.assertEqual(view.destination.text(), str(target))
+        target = self.inbox / "Redacted" / "Example LLC - 000482.pdf"
+        self.assertEqual(view.destination.toPlainText(), str(target))
         view.show()
         self.addCleanup(view.close)
         app.processEvents()
@@ -512,6 +1258,61 @@ assert not ctypes.windll.kernel32.GetConsoleWindow()
         view.approve.click()
         self.assertEqual(page_count(target.read_bytes()), 1)
         self.assertEqual(self.queue.records(), [])
+        self.assertFalse(get_controller_documents_directory().exists())
+        ScanIntake(self.queue).poll()
+        self.assertEqual(len(self.queue.records(True)), 1)
+
+    def test_delete_key_removes_only_selected_redaction_and_preserves_field_editing(self):
+        os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+        from PySide6.QtCore import Qt
+        from PySide6.QtTest import QTest
+        from PySide6.QtWidgets import QApplication
+        from app.gui.pages.check_scans import CheckReview
+
+        app = QApplication.instance() or QApplication([])
+        (self.inbox / "marks.pdf").write_bytes(packet(picture(True)))
+        self.index(ScanIntake(self.queue, lambda _: []))
+        record, = self.queue.records()
+        view = CheckReview(None, self.queue, record)
+        self.addCleanup(view.close)
+        view.show()
+        app.processEvents()
+        marks = [Mark(0, "MICR", Box(.1, .8, .9, .95)), Mark(0, "Signature", Box(.6, .5, .9, .7))]
+        view.marks = marks.copy()
+        view.issuer.setText("Example LLC")
+        view.number.setText("000482")
+        canvas = view.canvas
+        canvas.fit()
+
+        for mark, field in zip(marks, (view.issuer, view.number)):
+            point = canvas.box_rect(mark.box).center().toPoint()
+            QTest.mouseClick(canvas, Qt.MouseButton.LeftButton, pos=point)
+            field.setFocus()
+            previous = field.text()
+            field.setCursorPosition(0)
+            QTest.keyClick(app.focusWidget(), Qt.Key.Key_Delete)
+            self.assertEqual(field.text(), previous[1:])
+            self.assertEqual(view.marks, marks)
+            view.confirm.setChecked(True)
+            self.assertTrue(view.approve.isEnabled())
+
+            QTest.mousePress(canvas, Qt.MouseButton.LeftButton, pos=point)
+            self.assertIs(app.focusWidget(), canvas)
+            QTest.keyClick(canvas, Qt.Key.Key_Delete)
+            self.assertEqual(view.marks, marks)
+            QTest.mouseRelease(canvas, Qt.MouseButton.LeftButton, pos=point)
+            view.preview.setChecked(True)
+            QTest.keyClick(canvas, Qt.Key.Key_Delete)
+            self.assertEqual(view.marks, marks)
+            view.preview.setChecked(False)
+            QTest.keyClick(app.focusWidget(), Qt.Key.Key_Delete)
+            QTest.keyClick(app.focusWidget(), Qt.Key.Key_Delete)
+            self.assertEqual(view.marks, [other for other in marks if other != mark])
+            self.assertFalse(view.confirm.isChecked())
+            self.assertFalse(view.approve.isEnabled())
+            self.assertIn(mark.kind, view.approval_status.text())
+            view.undo()
+            self.assertEqual(view.marks, marks)
 
     def test_review_explains_approval_requirements_before_saving(self):
         os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -545,13 +1346,13 @@ assert not ctypes.windll.kernel32.GetConsoleWindow()
         self.assertIn("review confirmation", view.approval_status.text())
         view.confirm.click()
         view.approve.click()
-        target = self.home / "Documents" / "Tests" / "Example Inc. - 000483.pdf"
+        target = self.inbox / "Redacted" / "Example Inc. - 000483.pdf"
         self.assertEqual(page_count(target.read_bytes()), 2)
 
     def test_selected_queue_advances_through_three_checks_including_a_filed_scan(self):
         os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-        from PySide6.QtCore import Qt
-        from PySide6.QtWidgets import QApplication, QDialog, QDialogButtonBox, QLabel, QPlainTextEdit
+        from PySide6.QtCore import QEventLoop, Qt
+        from PySide6.QtWidgets import QApplication, QDialog, QDialogButtonBox, QLabel, QListWidget, QPlainTextEdit
         from app.gui.pages.check_scans import CheckInbox, CheckReview
 
         app = QApplication.instance() or QApplication([])
@@ -571,11 +1372,30 @@ assert not ctypes.windll.kernel32.GetConsoleWindow()
 
         serials = iter(("000482", "000483", "000484"))
         reviewed = []
+        opening_zooms = []
+        opened_maximized = []
+        restored_frames = []
         summaries = []
 
         def approve(viewer):
+            viewer.show()
+            app.processEvents(QEventLoop.ProcessEventsFlag.AllEvents, 100)
             reviewed.append(viewer.record["name"])
+            opening_zooms.append(viewer.zoom_label.text())
+            opened_maximized.append(viewer.isMaximized())
+            if viewer.record["name"] == first.name:
+                viewer.canvas.zoom(1.25)
+                viewer.showNormal()
+                app.processEvents()
+                viewer.resize(viewer.width(), 610)
+                viewer.move(12, 45)
+                app.processEvents()
+            if not viewer.isMaximized():
+                restored_frames.append(viewer.frameGeometry())
             if viewer.record["name"] == skipped_scan.name:
+                viewer.canvas.zoom(1.2)
+                viewer.showMaximized()
+                app.processEvents()
                 viewer.skip()
                 return
             viewer.show_page(1)
@@ -592,18 +1412,20 @@ assert not ctypes.windll.kernel32.GetConsoleWindow()
             labels = [label.text() for label in dialog.findChildren(QLabel)]
             self.assertIn("3 checks saved as redacted PDFs.", labels)
             self.assertIn(str(self.inbox), labels)
-            self.assertIn(str(self.home / "Documents" / "Tests"), labels)
+            self.assertIn(str(self.inbox / "Redacted"), labels)
             files = dialog.findChild(QPlainTextEdit).toPlainText().splitlines()
             self.assertEqual(files, [
                 "first scan.pdf → Example Company LLC - 000482.pdf",
                 "second scan.pdf → Example Company LLC - 000483.pdf",
                 "third scan.pdf → Example Company LLC - 000484 (2).pdf",
-                "", "Skipped", skipped_scan.name,
             ])
+            skipped = dialog.findChild(QListWidget).item(0)
+            self.assertEqual(skipped.text(), skipped_scan.name)
+            self.assertEqual(skipped.checkState(), Qt.CheckState.Unchecked)
             buttons = dialog.findChild(QDialogButtonBox)
             choices = {button.text(): button for button in buttons.buttons()}
-            self.assertIn("Delete originals and close", choices)
-            keep = choices["Keep originals and close"]
+            self.assertIn("Confirm deletion of 3 originals", choices)
+            keep = choices["Keep all originals and close"]
             self.assertTrue(keep.isDefault())
             keep.click()
             self.assertEqual(dialog.result(), QDialog.DialogCode.Accepted)
@@ -617,19 +1439,34 @@ assert not ctypes.windll.kernel32.GetConsoleWindow()
             self.addCleanup(view.close)
             view.show()
             app.processEvents()
-            self.assertEqual(view.listing.count(), 4)
+            self.assertEqual(view.listing.rowCount(), 4)
+            self.assertEqual(view.select_shown_button.text(), "Select All")
+            self.assertEqual(view.clear_selection_button.text(), "Deselect All")
+            view.select_shown_button.click()
+            self.assertEqual(view.open_button.text(), "Review queue (4)")
+            self.assertFalse(view.select_shown_button.isEnabled())
+            view.filename_filter.setText("first")
+            self.assertEqual(view.listing.rowCount(), 1)
+            view.clear_selection_button.click()
+            self.assertFalse(view.open_button.isEnabled())
+            self.assertFalse(view.clear_selection_button.isEnabled())
+            self.assertTrue(view.select_shown_button.isEnabled())
+            self.assertEqual(view.listing.item(0, 0).checkState(), Qt.CheckState.Unchecked)
             view.other.setChecked(True)
             view.sort_order.setCurrentText("Filename")
-            view.filename_filter.setText("first")
             view.select_shown_button.click()
             view.filename_filter.clear()
-            self.assertEqual(view.listing.item(0).checkState(), Qt.CheckState.Checked)
-            view.listing.item(1).setCheckState(Qt.CheckState.Checked)
-            view.listing.item(2).setCheckState(Qt.CheckState.Checked)
-            view.listing.item(3).setCheckState(Qt.CheckState.Checked)
+            self.assertEqual(view.open_button.text(), "Review queue (1)")
+            self.assertEqual(view.listing.item(0, 0).checkState(), Qt.CheckState.Checked)
+            view.listing.item(1, 0).setCheckState(Qt.CheckState.Checked)
+            view.listing.item(2, 0).setCheckState(Qt.CheckState.Checked)
+            view.listing.item(3, 0).setCheckState(Qt.CheckState.Checked)
             self.assertEqual(view.open_button.text(), "Review queue (4)")
             view.open_button.click()
             self.assertEqual(reviewed, [first.name, second.name, skipped_scan.name, third.name])
+            self.assertEqual(opening_zooms, ["100%", "125%", "125%", "150%"])
+            self.assertEqual(opened_maximized, [True, False, False, True])
+            self.assertEqual(restored_frames[1:], [restored_frames[0], restored_frames[0]])
             self.assertEqual(summaries, ["Queue complete"])
             self.assertFalse(view.isVisible())
             worker.kill.assert_called_once()
@@ -640,13 +1477,17 @@ assert not ctypes.windll.kernel32.GetConsoleWindow()
 
     def test_delete_originals_from_summary_recycles_only_verified_scans(self):
         os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-        from PySide6.QtCore import QFile
-        from PySide6.QtWidgets import QApplication, QDialog, QDialogButtonBox, QMessageBox
-        from app.gui.pages.check_scans import CheckInbox
+        from PySide6.QtCore import Qt
+        from PySide6.QtWidgets import (
+            QApplication, QCheckBox, QDialog, QDialogButtonBox, QListWidget, QMessageBox, QPushButton,
+        )
+        from app.gui.pages.check_scans import CheckInbox, SkippedScan
 
         app = QApplication.instance() or QApplication([])
         first = self.inbox / "approved.pdf"
         second = self.inbox / "missing copy.pdf"
+        bad = self.inbox / "bad scan.pdf"
+        bad.write_bytes(self.source + b"\n% manually skipped scan\n")
         unselected = self.inbox / "unselected.pdf"
         first.write_bytes(self.source)
         second.write_bytes(self.source + b"\n% second synthetic scan\n")
@@ -661,16 +1502,33 @@ assert not ctypes.windll.kernel32.GetConsoleWindow()
         recycled_path = self.root / "recycled.pdf"
         warnings = []
 
-        def recycle(filename):
-            Path(filename).rename(recycled_path)
-            return True, str(recycled_path)
+        def recycle(paths):
+            paths[0].rename(recycled_path)
+            paths[1].rename(self.root / "recycled-bad.pdf")
+            return []
 
         def read_summary(dialog):
             buttons = dialog.findChild(QDialogButtonBox)
-            delete = next(button for button in buttons.buttons() if button.text() == "Delete originals and close")
-            delete.click()
-            self.assertTrue(first.is_file())
-            self.assertEqual(dialog.result(), QDialog.DialogCode.Rejected)
+            delete = next(button for button in buttons.buttons() if button.text() == "Confirm deletion of 2 originals")
+            controls = {button.text(): button for button in dialog.findChildren(QPushButton)}
+            choices = dialog.findChild(QListWidget)
+            include_saved = dialog.findChild(QCheckBox)
+            controls["Select All"].click()
+            self.assertTrue(include_saved.isChecked())
+            self.assertEqual(choices.item(0).checkState(), Qt.CheckState.Checked)
+            self.assertFalse(choices.item(1).flags() & Qt.ItemFlag.ItemIsUserCheckable)
+            self.assertEqual(choices.item(1).checkState(), Qt.CheckState.Unchecked)
+            self.assertEqual(delete.text(), "Confirm deletion of 3 originals")
+            controls["Deselect All"].click()
+            self.assertTrue(include_saved.isChecked())
+            self.assertEqual(delete.text(), "Confirm deletion of 2 originals")
+            include_saved.click()
+            self.assertFalse(delete.isEnabled())
+            controls["Select All"].click()
+            self.assertFalse(include_saved.isChecked())
+            self.assertEqual(delete.text(), "Confirm deletion of 1 original")
+            include_saved.click()
+            self.assertEqual(delete.text(), "Confirm deletion of 3 originals")
             delete.click()
             self.assertEqual(dialog.result(), QDialog.DialogCode.Accepted)
 
@@ -679,28 +1537,97 @@ assert not ctypes.windll.kernel32.GetConsoleWindow()
 
         with (patch("app.gui.pages.check_scans.start_check_scan_process"),
               patch.object(QDialog, "exec", read_summary),
-              patch.object(QFile, "moveToTrash", side_effect=recycle) as move,
+              patch("app.gui.pages.check_scans.recycle_scans", side_effect=recycle) as move,
               patch.object(QMessageBox, "exec", read_warning),
-              patch.object(QMessageBox, "question", side_effect=[
-                  QMessageBox.StandardButton.Cancel, QMessageBox.StandardButton.Yes,
-              ])):
+              patch.object(QMessageBox, "question") as prompt):
             view = CheckInbox(self.queue)
             self.addCleanup(view.close)
             view.saved.extend(filings)
-            view.show_completion([], [])
-            move.assert_called_once_with(str(first))
+            view.show_completion([
+                SkippedScan(bad.name, digest=records[bad.name]["digest"]),
+                SkippedScan(unselected.name, "scan changed or is unavailable"),
+            ], [])
+            move.assert_called_once_with([first, bad])
+            prompt.assert_not_called()
             app.processEvents()
 
         self.assertFalse(first.exists())
+        self.assertFalse(bad.exists())
         self.assertEqual(recycled_path.read_bytes(), self.source)
         self.assertTrue(filings[0].output.is_file())
         self.assertTrue(second.is_file())
         self.assertTrue(unselected.is_file())
         self.assertEqual(warnings, [
-            ("Moved 1 of 2 originals to the Recycle Bin.", "missing copy.pdf — The redacted copy is unavailable."),
+            ("Moved 2 of 3 originals to the Recycle Bin.", "missing copy.pdf — The redacted copy is unavailable."),
         ])
 
-    def test_filed_scan_can_be_reviewed_again_and_saves_numbered_test_copy(self):
+    def test_skipped_only_batch_allows_one_bad_scan_to_be_deleted(self):
+        os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+        from PySide6.QtCore import Qt
+        from PySide6.QtWidgets import QApplication, QDialog, QDialogButtonBox, QListWidget, QPushButton
+        from app.gui.pages.check_scans import CheckInbox, CheckReview
+
+        app = QApplication.instance() or QApplication([])
+        bad = self.inbox / "bad.pdf"
+        bad.write_bytes(self.source)
+        good = self.inbox / "good.pdf"
+        good.write_bytes(self.source + b"\n% different scan\n")
+        self.index(ScanIntake(self.queue, lambda _: []))
+
+        def choose_bad_scan(dialog):
+            buttons = dialog.findChild(QDialogButtonBox)
+            delete = next(b for b in buttons.buttons() if buttons.buttonRole(b) == QDialogButtonBox.ButtonRole.DestructiveRole)
+            self.assertFalse(delete.isEnabled())
+            choices = dialog.findChild(QListWidget)
+            self.assertEqual(choices.count(), 2)
+            controls = {button.text(): button for button in dialog.findChildren(QPushButton)}
+            select, deselect = controls["Select All"], controls["Deselect All"]
+            self.assertFalse(deselect.isEnabled())
+            select.click()
+            self.assertFalse(select.isEnabled())
+            self.assertTrue(all(choices.item(i).checkState() == Qt.CheckState.Checked for i in range(2)))
+            self.assertEqual(delete.text(), "Confirm deletion of 2 originals")
+            deselect.click()
+            self.assertFalse(delete.isEnabled())
+            self.assertFalse(deselect.isEnabled())
+            self.assertTrue(all(choices.item(i).checkState() == Qt.CheckState.Unchecked for i in range(2)))
+            item, = choices.findItems(bad.name, Qt.MatchFlag.MatchExactly)
+            item.setCheckState(Qt.CheckState.Checked)
+            self.assertTrue(select.isEnabled())
+            self.assertTrue(deselect.isEnabled())
+            self.assertEqual(delete.text(), "Confirm deletion of 1 original")
+            delete.click()
+
+        with (patch("app.gui.pages.check_scans.start_check_scan_process"),
+              patch("app.gui.pages.check_scans.recycle_scans", return_value=[]) as move,
+              patch.object(CheckReview, "exec", CheckReview.skip),
+              patch.object(QDialog, "exec", choose_bad_scan)):
+            view = CheckInbox(self.queue)
+            self.addCleanup(view.close)
+            view.select_shown()
+            view.review()
+            move.assert_called_once_with([bad])
+            app.processEvents()
+        self.assertTrue(good.exists())
+        self.assertFalse((self.inbox / "Redacted").exists())
+
+    def test_windows_recycling_submits_one_batch_and_reports_partial_success(self):
+        from app.gui.services import check_scanning
+
+        paths = [self.inbox / f"scan {i}.pdf" for i in range(3)]
+        for path in paths:
+            path.write_bytes(self.source)
+
+        def partial_move(originals):
+            originals[0].rename(self.root / "recycled.pdf")
+            raise OSError("The remaining files are locked")
+
+        with (patch.object(check_scanning.sys, "platform", "win32"),
+              patch.object(check_scanning, "_recycle_windows_batch", side_effect=partial_move) as move):
+            self.assertEqual(check_scanning.recycle_scans(paths), paths[1:])
+            move.assert_called_once_with(paths)
+
+    def test_filed_scan_can_be_reviewed_again_and_saves_numbered_copy(self):
         os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
         from PySide6.QtWidgets import QApplication, QPushButton
         from app.gui.pages.check_scans import CheckInbox, CheckReview
@@ -721,7 +1648,7 @@ assert not ctypes.windll.kernel32.GetConsoleWindow()
             self.assertIn("Not a check", buttons)
             self.assertTrue(buttons["Not a check"].isEnabled())
             viewer.issuer.setText("Example LLC")
-            self.assertEqual(viewer.destination.text(), str(repeated))
+            self.assertEqual(viewer.destination.toPlainText(), str(repeated))
             viewer.show_page(1)
             viewer.marks.append(Mark(0, "Other", Box(.55, .55, .70, .70)))
             viewer.confirm.click()
@@ -736,9 +1663,9 @@ assert not ctypes.windll.kernel32.GetConsoleWindow()
               patch.object(CheckInbox, "show_completion", record_summary)):
             view = CheckInbox(self.queue)
             self.addCleanup(view.close)
-            self.assertEqual(view.listing.count(), 0)
+            self.assertEqual(view.listing.rowCount(), 0)
             view.other.setChecked(True)
-            self.assertEqual(view.listing.count(), 1)
+            self.assertEqual(view.listing.rowCount(), 1)
             view.review_one(view.listing.currentItem())
             self.assertEqual([(filing.source_name, filing.output) for filing in view.saved], [("packet.pdf", repeated)])
             self.assertEqual(summaries, [view.saved])
@@ -849,21 +1776,24 @@ assert not ctypes.windll.kernel32.GetConsoleWindow()
             view = CheckInbox(queue)
             self.addCleanup(view.close)
             self.assertNotIn("Dismiss from queue", [button.text() for button in view.findChildren(QPushButton)])
-            self.assertEqual(view.listing.count(), 2)
-            self.assertTrue(view.listing.currentItem().text().startswith("Needs Review"))
+            self.assertEqual(view.listing.rowCount(), 2)
+            self.assertEqual(view.listing.item(0, 0).text(), first.name)
+            self.assertEqual(view.listing.item(0, 1).text(), "Needs Review")
+            self.assertFalse(view.listing.item(0, 1).flags() & Qt.ItemFlag.ItemIsUserCheckable)
+            view.listing.setCurrentCell(0, 1)
             view.select_shown_button.click()
             self.assertEqual(view.open_button.text(), "Review queue (2)")
             view.not_a_check_button.click()
-            self.assertEqual(view.listing.count(), 1)
+            self.assertEqual(view.listing.rowCount(), 1)
             self.assertEqual(view.open_button.text(), "Review queue (1)")
-            view.review_one(view.listing.currentItem())
-            self.assertEqual(view.listing.count(), 0)
+            view.listing.itemDoubleClicked.emit(view.listing.item(0, 1))
+            self.assertEqual(view.listing.rowCount(), 0)
             view.other.setChecked(True)
-            self.assertEqual(view.listing.count(), 2)
+            self.assertEqual(view.listing.rowCount(), 2)
             self.assertFalse(view.not_a_check_button.isEnabled())
             statuses = {
-                view.listing.item(i).data(Qt.ItemDataRole.UserRole)["status"]
-                for i in range(view.listing.count())
+                view.listing.item(i, 0).data(Qt.ItemDataRole.UserRole)["status"]
+                for i in range(view.listing.rowCount())
             }
             self.assertEqual(statuses, {"Unrelated"})
             app.processEvents()

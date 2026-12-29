@@ -3,6 +3,7 @@
 import json
 import os
 import queue
+import sqlite3
 import tempfile
 import unittest
 from contextlib import closing
@@ -29,8 +30,16 @@ from shared.insights.config import (
     InsightsConfigurationError, InsightsDepartmentProfile, InsightsSettings,
     load_department_profiles,
 )
+from shared.insights.paged_report import ROW_COUNT, ROW_NUMBER
 from shared.insights.query_catalog import QUERIES, get_query
 from shared.insights.banner_activity import BannerActivityParameters, BannerDetailCodeParameters
+
+
+def numbered_page(frame, start=1, total=None, count=ROW_COUNT):
+    page = frame.copy()
+    page[ROW_NUMBER] = range(start, start + len(page))
+    page[count] = len(page) if total is None else total
+    return page
 
 
 def profiles():
@@ -139,7 +148,10 @@ class InsightsConnectionServiceTests(unittest.TestCase):
             response.request = request
             if len(prepared_sizes) == 1:
                 response.status_code = 200
-                response._content = b'{"status":"completed","data":{"rows":[["private-row"]],"cols":[{"name":"value"}]}}'
+                response._content = json.dumps({"status": "completed", "data": {
+                    "rows": [["private-row", 1, 1]],
+                    "cols": [{"name": name} for name in ("value", ROW_NUMBER, ROW_COUNT)],
+                }}).encode()
             else:
                 response.status_code = 403
                 response.headers["Content-Type"] = "text/plain"
@@ -293,7 +305,7 @@ class InsightsConnectionServiceTests(unittest.TestCase):
                     "output_path": str(output)}, WorkflowMode.TEST,
                 ))
             self.assertFalse(result.success)
-            self.assertIn("limited the results", result.message)
+            self.assertIn("completeness guards", result.message)
             self.assertFalse(output.exists())
 
     def test_unconfigured_prod_never_authenticates(self):
@@ -362,13 +374,13 @@ class InsightsConnectionServiceTests(unittest.TestCase):
     def test_query_export_uses_selected_sql_and_test_destination(self):
         client = MagicMock()
         client.__enter__.return_value = client
-        client.run_sql_file.return_value = pd.DataFrame(
+        client.run_sql.return_value = numbered_page(pd.DataFrame(
             [
                 ["TEST-1", 12.50, "2026-09-01T00:00:00Z"],
                 ["TEST-2", 15.00, "2026-09-02T13:45:30Z"],
             ],
             columns=["CWID", "Amount", "Feed Date"],
-        )
+        ))
         with tempfile.TemporaryDirectory() as directory:
             output = Path(directory) / "activity.xlsx"
             with patch(
@@ -392,10 +404,89 @@ class InsightsConnectionServiceTests(unittest.TestCase):
                 self.assertEqual(sheet["C2"].data_type, "d")
                 self.assertEqual(sheet["C2"].number_format.lower(), "yyyy-mm-dd hh:mm:ss")
         self.assertEqual(build.call_args.args[0].environment, "TEST")
-        self.assertEqual(
-            client.run_sql_file.call_args.args[0].name,
-            "Last_month_payment_activity.sql",
-        )
+        self.assertIn(get_query("last_month_payment").render_sql().strip().removesuffix(";"),
+                      client.run_sql.call_args.args[0])
+
+    def test_current_month_workbook_matches_direct_sql_under_2000_row_api_cap(self):
+        with closing(sqlite3.connect(":memory:")) as db, tempfile.TemporaryDirectory() as directory:
+            db.create_function("date_trunc", 2, lambda unit, today: "2099-01-01")
+            db.executescript("""
+                CREATE TABLE spriden (spriden_pidm, spriden_id, spriden_first_name,
+                                      spriden_last_name, spriden_change_ind);
+                INSERT INTO spriden VALUES (1, 'TEST-1', 'Test', 'Student', NULL);
+                CREATE TABLE tbbdetc (tbbdetc_detail_code, tbbdetc_desc, tbbdetc_dcat_code,
+                                      tbbdetc_type_ind, tbbdetc_priority);
+                INSERT INTO tbbdetc VALUES ('CASH', 'Cash', 'PAY', 'P', 1);
+                CREATE TABLE tbraccd (tbraccd_pidm, tbraccd_term_code, tbraccd_detail_code,
+                    tbraccd_amount, tbraccd_balance, tbraccd_feed_date, tbraccd_tran_number);
+            """)
+            client = MagicMock()
+
+            def capped_sql(sql):
+                # SQLite lacks PostgreSQL whole-record ordering. Transaction
+                # numbers are unique in this fixture, so no ties need breaking.
+                sql = sql.replace(', report_source) AS "__Report Row Number"', ') AS "__Report Row Number"')
+                return pd.read_sql_query(sql, db).iloc[:2000].copy()
+
+            client.run_sql.side_effect = capped_sql
+            client.run_sql_file.side_effect = lambda path: capped_sql(path.read_text(encoding="utf-8"))
+            for start, total in ((1, 2000), (2001, 3535)):
+                db.executemany("INSERT INTO tbraccd VALUES (1, '209980', 'CASH', ?, 0, '2099-01-10', ?)",
+                               ((number / 100, number) for number in range(start, total + 1)))
+                expected = pd.read_sql_query(get_query("current_month_activity").render_sql(), db)
+                expected["Feed Date"] = pd.to_datetime(expected["Feed Date"])
+                output = Path(directory) / f"activity-{total}.xlsx"
+                with self.subTest(total=total), patch(
+                    "app.gui.services.insights.build_authenticated_client", return_value=(client, "cached"),
+                ):
+                    result = run_insights_connection(WorkflowContext("insights_query_export", {
+                        "action": "query_export", "query_id": "current_month_activity", "output_path": output,
+                    }, WorkflowMode.TEST))
+                    self.assertTrue(result.success, result.message)
+                    self.assertIn(f"exported {total:,} rows", result.message)
+                    actual = pd.read_excel(output, dtype={"Term": str})
+                    pd.testing.assert_frame_equal(actual, expected, check_dtype=False)
+
+    def test_counted_report_restarts_with_pages_and_checks_original_count(self):
+        count = "__loan_row_count"
+        rows = pd.DataFrame({"ID": ["TEST-1", "TEST-2", "TEST-3"]})
+        first = rows.iloc[:2].assign(**{count: 3})
+        first.attrs["rows_truncated"] = True
+        for total in (3, 2):
+            with self.subTest(total=total), tempfile.TemporaryDirectory() as directory:
+                client = MagicMock()
+                client.run_sql.side_effect = [
+                    first, numbered_page(rows.iloc[:2], 1, total, count),
+                    numbered_page(rows.iloc[2:], 3, total, count),
+                ]
+                output = Path(directory) / "loans.xlsx"
+                with patch("app.gui.services.insights.build_authenticated_client", return_value=(client, "cached")):
+                    result = run_insights_connection(WorkflowContext("insights_query_export", {
+                        "action": "query_export", "query_id": "loan_all_enrollment",
+                        "term_code": "209980", "output_path": output,
+                    }, WorkflowMode.TEST))
+                self.assertEqual(result.success, total == 3, result.message)
+                self.assertEqual(output.exists(), total == 3)
+                if result.success:
+                    pd.testing.assert_frame_equal(pd.read_excel(output), rows)
+                else:
+                    self.assertIn("changed during extraction", result.message)
+
+    def test_final_page_marked_truncated_never_creates_a_workbook(self):
+        client = MagicMock()
+        page = numbered_page(pd.DataFrame({"Amount": [1]}))
+        page.attrs["rows_truncated"] = True
+        client.run_sql.return_value = page
+        with tempfile.TemporaryDirectory() as directory, patch(
+            "app.gui.services.insights.build_authenticated_client", return_value=(client, "cached"),
+        ):
+            output = Path(directory) / "activity.xlsx"
+            result = run_insights_connection(WorkflowContext("insights_query_export", {
+                "action": "query_export", "query_id": "current_month_activity", "output_path": output,
+            }, WorkflowMode.TEST))
+            self.assertFalse(result.success)
+            self.assertIn("truncated", result.message)
+            self.assertFalse(output.exists())
 
     def test_query_export_does_not_replace_existing_workbook(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -416,7 +507,7 @@ class InsightsConnectionServiceTests(unittest.TestCase):
         configured["PROD"] = production_profile()
         client = MagicMock()
         client.__enter__.return_value = client
-        client.run_sql_file.return_value = pd.DataFrame(columns=["CWID", "Amount"])
+        client.run_sql.return_value = numbered_page(pd.DataFrame(columns=["CWID", "Amount"]))
         with tempfile.TemporaryDirectory() as directory:
             output = Path(directory) / "activity.xlsx"
             with (
@@ -431,7 +522,8 @@ class InsightsConnectionServiceTests(unittest.TestCase):
             self.assertTrue(result.success, result.message)
             self.assertTrue(output.exists())
         self.assertEqual(build.call_args.args[0].base_url, "https://prod.example.edu")
-        self.assertEqual(client.run_sql_file.call_args.args[0].name, "sponsored_student_summary.sql")
+        self.assertIn(get_query("sponsored_student_summary").render_sql().strip().removesuffix(";"),
+                      client.run_sql.call_args.args[0])
 
     def test_delinquency_report_exports_balances_contacts_and_pp_indicator(self):
         query = get_query("deliquent_student_accounts")
@@ -440,11 +532,11 @@ class InsightsConnectionServiceTests(unittest.TestCase):
         client.__enter__.return_value = client
         columns = ["CWID", "First Name", "Last Name", "Amt", "Past Due Amt",
                    "Preferred Email", "Preferred Phone", "Hold"]
-        client.run_sql_file.return_value = pd.DataFrame([
+        client.run_sql.return_value = numbered_page(pd.DataFrame([
             ["TEST-1", "Synthetic", "Student", 100, 50,
              "student@example.invalid", "(303) 5550101", "PP"],
             ["TEST-2", "Synthetic", "Student", 75, 0, None, None, None],
-        ], columns=columns)
+        ], columns=columns))
         with tempfile.TemporaryDirectory() as directory:
             output = Path(directory) / "delinquency.xlsx"
             with patch(
@@ -467,8 +559,7 @@ class InsightsConnectionServiceTests(unittest.TestCase):
             self.assertEqual(workbook.loc[0, "Preferred Phone"], "(303) 5550101")
             self.assertEqual(workbook.loc[0, "Hold"], "PP")
             self.assertTrue(pd.isna(workbook.loc[1, "Hold"]))
-        client.run_sql_file.assert_called_once_with(query.sql_path)
-        client.run_sql.assert_not_called()
+        self.assertIn(query.render_sql().strip().removesuffix(";"), client.run_sql.call_args.args[0])
 
     def test_unknown_query_is_rejected_before_authentication(self):
         with tempfile.TemporaryDirectory() as directory:

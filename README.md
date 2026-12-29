@@ -76,9 +76,13 @@ Python or keep a PowerShell window open.
 
 Available workflows are based on the signed-in Windows login and the shared
 GUI access policy maintained by administrators from inside the app. The name saved
-during setup is used only for the welcome message. The initial GUI integrations
-are **Student Testing Population**, the manual-download **Refund Review**, and
-the SFTP-backed **Textbook Brokers** preparation and archive workflow. Its second
+during setup is used only for the welcome message. Every view groups available
+workflows alphabetically by primary role. Shared workflows keep their original
+role heading, so backup cashiers see their assigned cashier jobs under **Cashier**.
+Open **Bursar → Student Testing Population** and select **Fee Assessment** for a semester or **1098-T**
+for a calendar year. Both use the [population testing pipeline](workflows/population_testing/README.md).
+Other workflows include the manual-download **Refund Review** and the
+SFTP-backed **Textbook Brokers** preparation and archive workflow. Its second
 step requires confirmation that TSPLOAD applied successfully in Banner. File inputs accept
 a typed or pasted path, the Browse button, or a file dropped from Explorer.
 Existing command-line workflows remain available.
@@ -131,6 +135,11 @@ account differences and returned flags. Unisa verification filenames are omitted
 As of 0.30.37, the default output is the current fiscal year and period under
 `Collections\W&F\Quarterly Recon` in shared Mines OneDrive.
 See the [W&F workflow guide](data_processing/wf_mines_balance_recon/README.md).
+
+Administrators can run [1098-T Reconciliation](query/AR/tax_1098t/README.md)
+under **Assistant Bursar**. Upload an Excel CWID list, select the calendar tax
+year and choose TEST or PROD. The review workbook compares four TSAAREV totals
+to TSATAXN and shows which transactions and carryover explain the amounts.
 
 Administrators can run [Write-Off Activity Review](query/AR/activity/README.md)
 to look up the latest TSAAREV Transaction Date for CWIDs in column A of an
@@ -316,9 +325,9 @@ from another computer. If the repository is in OneDrive, keep it available
 locally using **Always keep on this device**. A successful install followed by
 missing files needs investigation rather than repeated reinstallations.
 
-For incoming checks, **Cashier Tools → Check Scan Review** opens the PaperCut
+For incoming checks, **Cashier → Check Scan Review** opens the PaperCut
 intake and approval queue. See the [check scan workflow](workflows/check_scanning/README.md)
-for workstation setup and the local pilot destination.
+for workstation setup, OneDrive filing locations and batch cleanup.
 
 The report watcher uses PowerShell/Windows Forms independently of Qt. For an
 RDC failure, check the exact downloaded filename, the employee's access to the

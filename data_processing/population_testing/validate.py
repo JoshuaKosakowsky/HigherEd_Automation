@@ -1,239 +1,66 @@
+"""Workbook checks shared by semester and annual testing."""
 from __future__ import annotations
-
-import math
 
 import pandas as pd
 
-from .assignment import ADDITIONAL_ACCOUNTS
+from .annual import BUCKETS
+from .config import PopulationTestingConfig
+from .sampling import SamplePlan
 
 
 def validate_population_results(
-    df: pd.DataFrame,
-    *,
-    sample_fraction: float,
-    staff_names: tuple[str, ...],
+    df: pd.DataFrame, *, config: PopulationTestingConfig, plan: SamplePlan,
 ) -> pd.DataFrame:
-    """
-    Reconcile the buckets, sample, staff assignments,
-    and TEST/PROD splits.
-    """
-    checks: list[dict[str, object]] = []
+    checks: list[dict[str, str]] = []
 
-    def add_check(
-        name: str,
-        passed: bool,
-        detail: str,
-    ) -> None:
-        checks.append(
-            {
-                "Check": name,
-                "Status": (
-                    "PASS"
-                    if passed
-                    else "FAIL"
-                ),
-                "Detail": detail,
-            }
-        )
-
+    def check(name: str, passed: bool, detail: str) -> None:
         if not passed:
-            raise ValueError(
-                "Validation failed: "
-                f"{name}. {detail}"
-            )
+            raise ValueError(f"Validation failed: {name}. {detail}")
+        checks.append({"Check": name, "Status": "PASS", "Detail": detail})
 
-    source_rows_are_valid = (
-        df["BUCKET_ID"].ne("").all()
-        and df["__SOURCE_ROW__"].is_unique
-    )
+    selected = df.loc[df["SELECTED_FOR_TESTING"]]
+    check("Every source row has one bucket",
+          df["BUCKET_ID"].isin(plan.targets).all() and df["__SOURCE_ROW__"].is_unique,
+          f"Population: {len(df):,} rows")
+    online = df["IS_GRAD_ONLINE"]
+    check("All Graduate Online students selected", df.loc[online, "SELECTED_FOR_TESTING"].all(),
+          f"{online.sum():,} Graduate Online")
+    details = []
+    if plan.percentage_total is not None:
+        details.append(f"{config.sample_fraction * 100:g}%: {plan.percentage_total:,}")
+    if plan.fixed_total is not None:
+        details.append(f"{config.students_per_environment} × 2 × {len(config.staff_names)} "
+                       f"allocations: {plan.fixed_total:,}")
+    details.append(f"{plan.method} target: {plan.requested:,}")
+    details.append(f"Selected: {len(selected):,}")
+    expected = max(plan.requested, int(online.sum()))
+    if config.tax_year is not None:
+        expected += (expected - int(online.sum())) % 2
+    check("Sample size", len(selected) == expected, " | ".join(details))
+    counts = selected["BUCKET_ID"].value_counts().reindex(plan.targets, fill_value=0)
+    check("Bucket sampling targets", counts.to_dict() == plan.targets,
+          " | ".join(f"{BUCKETS[key] if config.tax_year else key}: {total:,}"
+                     for key, total in plan.targets.items()))
 
-    add_check(
-        "Every source row has one bucket",
-        source_rows_are_valid,
-        (
-            f"Source rows: {len(df):,}; "
-            "unique source rows: "
-            f"{df['__SOURCE_ROW__'].nunique():,}"
-        ),
-    )
+    if config.tax_year is not None:
+        check("One row per student",
+              df["CWID"].is_unique and df["Term"].str.startswith(str(config.tax_year)).all(),
+              f"{config.tax_year} | {len(df):,} unique students")
+        residency = selected["RESIDENCY_BUCKET"].value_counts()
+        residents, nonresidents = residency.get("RL", 0), residency.get("N", 0)
+        check("Residency split excluding online", residents == nonresidents,
+              f"R/L: {residents:,} | N: {nonresidents:,}")
 
-    online = df[
-        df["IS_GRAD_ONLINE"]
-    ]
-
-    add_check(
-        "All Graduate Online rows selected",
-        online["SELECTED_FOR_TESTING"].all(),
-        (
-            "Selected "
-            f"{online['SELECTED_FOR_TESTING'].sum():,} "
-            f"of {len(online):,}"
-        ),
-    )
-
-    standard = df[
-        ~df["IS_GRAD_ONLINE"]
-    ]
-
-    expected_standard = sum(
-        math.ceil(
-            len(group) * sample_fraction
-        )
-        for _, group in standard.groupby(
-            "BUCKET_ID"
-        )
-    )
-
-    actual_standard = int(
-        standard[
-            "SELECTED_FOR_TESTING"
-        ].sum()
-    )
-
-    add_check(
-        "Standard sample count reconciles",
-        expected_standard == actual_standard,
-        (
-            f"Expected {expected_standard:,}; "
-            f"selected {actual_standard:,}"
-        ),
-    )
-
-    selected = df[
-        df["SELECTED_FOR_TESTING"]
-    ]
-
-    assigned = selected[
-        "ASSIGNED_TO"
-    ].ne("")
-
-    add_check(
-        "Every selected row assigned",
-        assigned.all(),
-        (
-            f"Assigned {assigned.sum():,} "
-            f"of {len(selected):,}"
-        ),
-    )
-
-    staff_counts = (
-        selected["ASSIGNED_TO"]
-        .value_counts()
-        .reindex(
-            staff_names,
-            fill_value=0,
-        )
-    )
-
-    add_check(
-        (
-            "Staff assignments differ "
-            "by no more than one"
-        ),
-        (
-            staff_counts.max()
-            - staff_counts.min()
-            <= 1
-        ),
-        "; ".join(
-            f"{name}: {count}"
-            for name, count
-            in staff_counts.items()
-        ),
-    )
-
-    valid_environment_mask = (
-        selected["TESTING_ENVIRONMENT"]
-        .isin(
-            [
-                "TEST",
-                "PROD",
-            ]
-        )
-    )
-
-    add_check(
-        "Every selected row has an environment",
-        valid_environment_mask.all(),
-        (
-            f"Environment assigned to "
-            f"{valid_environment_mask.sum():,} "
-            f"of {len(selected):,}"
-        ),
-    )
-
-    additional_accounts = selected[
-        selected["ASSIGNED_TO"]
-        == ADDITIONAL_ACCOUNTS
-    ]
-
-    additional_accounts_are_test = (
-        additional_accounts[
-            "TESTING_ENVIRONMENT"
-        ]
-        .eq("TEST")
-        .all()
-    )
-
-    add_check(
-        "Additional Accounts are all TEST",
-        additional_accounts_are_test,
-        (
-            f"TEST assignments: "
-            f"{additional_accounts['TESTING_ENVIRONMENT'].eq('TEST').sum():,}; "
-            f"total: {len(additional_accounts):,}"
-        ),
-    )
-
-    regular_staff = [
-        name
-        for name in staff_names
-        if name != ADDITIONAL_ACCOUNTS
-    ]
-
-    environment_details: list[str] = []
-    environments_are_balanced = True
-
-    for staff_name in regular_staff:
-        staff_sample = selected[
-            selected["ASSIGNED_TO"]
-            == staff_name
-        ]
-
-        test_count = int(
-            staff_sample[
-                "TESTING_ENVIRONMENT"
-            ]
-            .eq("TEST")
-            .sum()
-        )
-
-        prod_count = int(
-            staff_sample[
-                "TESTING_ENVIRONMENT"
-            ]
-            .eq("PROD")
-            .sum()
-        )
-
-        if abs(
-            test_count - prod_count
-        ) > 1:
-            environments_are_balanced = False
-
-        environment_details.append(
-            f"{staff_name}: "
-            f"TEST {test_count}, "
-            f"PROD {prod_count}"
-        )
-
-    add_check(
-        (
-            "TEST and PROD differ by no more "
-            "than one per regular staff member"
-        ),
-        environments_are_balanced,
-        "; ".join(environment_details),
-    )
-
+    staff = config.staff_names
+    check("Assigned to staff and environment", selected["ASSIGNED_TO"].isin(staff).all()
+          and selected["TESTING_ENVIRONMENT"].isin(["TEST", "PROD"]).all(),
+          f"{len(staff) - 1} testers and one backup pool")
+    totals = selected["ASSIGNED_TO"].value_counts().reindex(staff, fill_value=0)
+    check("Balanced assignments", totals.max() - totals.min() <= 1,
+          f"Minimum: {totals.min()} | Maximum: {totals.max()}")
+    for name in staff:
+        assignments = selected.loc[selected["ASSIGNED_TO"].eq(name), "TESTING_ENVIRONMENT"]
+        test, prod = assignments.eq("TEST").sum(), assignments.eq("PROD").sum()
+        valid = min(test, prod) >= (config.students_per_environment or 0) and test - prod in (0, 1)
+        check(f"Allocation for {name}", valid, f"TEST: {test} | PROD: {prod}")
     return pd.DataFrame(checks)

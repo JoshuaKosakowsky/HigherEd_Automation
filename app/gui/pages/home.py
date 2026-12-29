@@ -39,17 +39,17 @@ class HomePage(QScrollArea):
             calendar_row.addWidget(button("Open Bursar Office Calendar", open_calendar))
             layout.addLayout(calendar_row)
         self.search = QLineEdit()
-        self.search.setPlaceholderText("Search your workflows…")
+        self.search.setPlaceholderText("Search workflows or roles…")
         self.search.setAccessibleName("Search workflows")
         self.search.setClearButtonEnabled(True)
         layout.addWidget(self.search)
         self.cards = []
         self.categories = []
         groups = defaultdict(list)
-        for definition in workflows:
-            groups[definition.category].append(definition)
-        for category, definitions in groups.items():
-            heading = label(category, "section")
+        for definition in sorted(workflows, key=lambda item: (item.primary_role.casefold(), item.name.casefold())):
+            groups[definition.primary_role].append(definition)
+        for role, definitions in groups.items():
+            heading = label(role, "workflowRole")
             layout.addWidget(heading)
             group_cards = []
             for definition in definitions:
@@ -61,7 +61,8 @@ class HomePage(QScrollArea):
                 content.addLayout(row)
                 content.addWidget(label(definition.description, "muted"))
                 layout.addWidget(frame)
-                self.cards.append((frame, f"{definition.name} {definition.description} {category}".casefold()))
+                search_text = f"{definition.name} {definition.description} {definition.category} {role}"
+                self.cards.append((frame, search_text.casefold()))
                 group_cards.append(frame)
             self.categories.append((heading, group_cards))
         self.empty = label(

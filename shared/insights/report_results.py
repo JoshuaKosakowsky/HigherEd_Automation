@@ -38,6 +38,8 @@ def checked_report_result(frame: pd.DataFrame, count_column: str) -> pd.DataFram
             if re.fullmatch(r'[0-9]{1,18}', value) and int(value) > received:
                 raise InsightsReportResultError("incomplete", received, int(value))
         raise InsightsReportResultError("invalid_count", received)
+    if frame.attrs.get("rows_truncated"):
+        raise InsightsReportResultError("truncated", received)
     return frame.drop(columns=[count_column])
 
 

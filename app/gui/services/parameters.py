@@ -51,7 +51,9 @@ def parse_parameters(
         if parameter.required and not raw_value:
             raise ValueError(f"{parameter.label} is required.")
 
-        if parameter.kind == ParameterKind.CHOICE:
+        if not raw_value and parameter.kind in (ParameterKind.INTEGER, ParameterKind.PERCENT):
+            parsed[parameter.key] = None
+        elif parameter.kind == ParameterKind.CHOICE:
             if raw_value not in parameter.choices:
                 raise ValueError(f"Choose an available option for {parameter.label}.")
             parsed[parameter.key] = raw_value

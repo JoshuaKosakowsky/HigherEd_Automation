@@ -103,9 +103,13 @@ def get_papercut_scan_directory(environment: Mapping[str, str] | None = None) ->
     return get_mines_onedrive_root(environment) / "Apps" / "Scans for PaperCut MF"
 
 
+def get_controller_documents_directory(environment: Mapping[str, str] | None = None) -> Path:
+    return get_mines_onedrive_root(environment) / "GRP-Office of the Controller - Documents"
+
+
 def get_cashnet_copies_directory(day: date, environment: Mapping[str, str] | None = None) -> Path:
     fiscal_year, _ = _fiscal_folder_names(day)
-    return (get_mines_onedrive_root(environment) / "GRP-Office of the Controller - Documents"
+    return (get_controller_documents_directory(environment)
             / "Accounting" / "Accounting (Shared)" / "CASHIER" / "CASHNet Copies" / fiscal_year)
 
 

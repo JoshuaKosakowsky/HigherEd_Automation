@@ -53,12 +53,25 @@ body:
       required: false
 
   - type: textarea
+    id: data_sources
+    attributes:
+      label: "Data Sources"
+      description: "For query issues, list each table or view and its role. Mark proposed or unknown sources until you can verify the SQL. Skip for unrelated work."
+      placeholder: |
+        | Table or view | How the query uses it |
+        | --- | --- |
+        | `SATURN.SPRIDEN` | Matches accounts to current student IDs and names. |
+        | `TAISMGR.TBRACCD` | Supplies posted amounts for the selected term. |
+    validations:
+      required: false
+
+  - type: textarea
     id: details
     attributes:
       label: "Task details"
       placeholder: |
         Fill only the relevant details.
-        SQL: sources, population, joins, parameters, date boundaries, duplicates/missing data.
+        SQL: population, joins, parameters, date boundaries, duplicates/missing data.
         Excel/output: sheet, one-row meaning, columns/order, formats, sorting, totals, filename/destination.
         App: inputs, actions, messages, availability, and TEST/PROD behavior.
         Roles/access: role, resource, allowed/denied actions, environment, and confirmation needed.

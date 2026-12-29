@@ -248,8 +248,9 @@ account ID that disagrees with the leading description ID is not silently
 assigned to either student. A sponsor ID is not treated as a student ID.
 
 API results are checked against a private full-population row count and split
-into non-overlapping date windows if capped. A capped single day or failed API
-request does not publish a workbook. Uploaded exports cannot prove completeness;
+into non-overlapping date windows if capped. The extractor pages through a
+capped single day and verifies the combined count. A count mismatch or failed
+API request stops publication. Uploaded exports cannot prove completeness;
 check source-system row counts and totals for the same scope. The slim Insights
 report omits transaction number, so duplicate transaction identities cannot be
 independently checked for that input. Legitimate identical rows remain intact.

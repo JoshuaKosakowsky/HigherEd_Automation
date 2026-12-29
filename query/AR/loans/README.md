@@ -165,8 +165,9 @@ withdrawal or qualify as a possible stop-out.
    retire its old band-specific questions. The same source runs through the
    application's existing Connections exporter; no independent SQL copy is
    needed. `__loan_row_count` is an internal completeness column: hide it in
-   Insights. The application checks it and removes it before saving Excel;
-   capped/incomplete results fail without saving a workbook.
+   Insights. The application retries capped results in ordered pages, checks
+   the original count and removes it before saving. Incomplete results fail
+   without saving a workbook.
 
 Staff procedures and the manual fallback belong in the office's approved Word
 SOP. This technical README does not deliver or replace that SOP. No question

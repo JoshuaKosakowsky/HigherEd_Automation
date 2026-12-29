@@ -2,7 +2,9 @@ param(
     [double]$SamplePercent,
     [string[]]$Staff,
     [string]$InputFile,
-    [string]$OutputFile
+    [string]$OutputFile,
+    [ValidateRange(1, 2147483647)]
+    [int]$StudentsPerEnvironment
 )
 
 $ErrorActionPreference = "Stop"
@@ -35,6 +37,10 @@ if (
         "--sample-percent",
         $SamplePercent
     )
+}
+
+if ($PSBoundParameters.ContainsKey("StudentsPerEnvironment")) {
+    $Arguments += @("--students-per-environment", $StudentsPerEnvironment)
 }
 
 if ($Staff) {

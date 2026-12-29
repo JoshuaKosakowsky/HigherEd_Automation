@@ -153,6 +153,81 @@ class QtGuiTests(unittest.TestCase):
         window.current_page.search.setText("Refund")
         self.assertEqual(sum(not card.isHidden() for card, _ in window.current_page.cards), 1)
 
+    def home_groups(self):
+        return [
+            (heading.text(), [frame.findChild(QLabel, "section").text() for frame in frames])
+            for heading, frames in self.window.current_page.categories
+        ]
+
+    def test_admin_home_groups_workflows_alphabetically_by_primary_role(self):
+        home = self.open_app().current_page
+        self.assertEqual(self.home_groups(), [
+            ("Assistant Bursar", [
+                "1098-T Reconciliation", "Canadian TL11A Review", "CSMF Recon",
+                "Refund Review", "Textbook Brokers", "Textbook Recon",
+            ]),
+            ("Bursar", ["Student Testing Population"]),
+            ("Cashier", ["Check Scan Review", "Set Up Report Watcher"]),
+            ("Collections", ["W&F - Banner Recon", "Write-Off Activity Review"]),
+            ("Grad Contracts", ["1305 Graduate Contract Recon"]),
+            ("Office", ["Historical Trends", "Refresh Banner Detail Codes"]),
+        ])
+
+        for query, role, count in (
+            ("assistant bursar", "Assistant Bursar", 6),
+            ("Testing", "Bursar", 1),
+            ("Fee Assessment", "Bursar", 1),
+            ("Cashier Tools", "Cashier", 2),
+        ):
+            with self.subTest(query=query):
+                home.search.setText(query)
+                self.assertEqual([h.text() for h, _ in home.categories if not h.isHidden()], [role])
+                self.assertEqual(sum(not card.isHidden() for card, _ in home.cards), count)
+        home.search.setText("1098-T")
+        self.assertEqual(
+            [card.findChild(QLabel, "section").text() for card, _ in home.cards if not card.isHidden()],
+            ["1098-T Reconciliation", "Student Testing Population"],
+        )
+        home.search.setText("no such workflow")
+        self.assertTrue(all(heading.isHidden() for heading, _ in home.categories))
+        self.assertFalse(home.empty.isHidden())
+        home.search.clear()
+        self.assertTrue(all(not heading.isHidden() for heading, _ in home.categories))
+        self.assertTrue(home.empty.isHidden())
+
+    def test_shared_collections_report_keeps_its_role_in_grad_contracts_view(self):
+        self.payload["users"]["STAFF"]["view"] = "Grad Contracts"
+        self.payload["views"]["Grad Contracts"] = {
+            "workflows": ["graduate_contract_recon", "wf_mines_balance_recon", "write_off_activity"],
+        }
+        self.write_policy()
+        window = self.open_app("STAFF")
+        self.assertEqual(self.home_groups(), [
+            ("Collections", ["W&F - Banner Recon"]),
+            ("Grad Contracts", ["1305 Graduate Contract Recon"]),
+        ])
+        home = window.current_page
+        home.search.setText("collections")
+        self.assertEqual([h.text() for h, _ in home.categories if not h.isHidden()], ["Collections"])
+
+        self.payload["views"]["Grad Contracts"]["workflows"] = ["graduate_contract_recon"]
+        self.write_policy()
+        window.show_home()
+        self.assertEqual(self.home_groups(), [("Grad Contracts", ["1305 Graduate Contract Recon"])])
+
+    def test_backup_cashier_sees_only_granted_cashier_jobs_under_cashier(self):
+        self.payload["users"]["STAFF"]["view"] = "Third Party Specialist"
+        grants = ["check_scan_review"]
+        self.payload["views"]["Third Party Specialist"] = {"workflows": grants}
+        self.write_policy()
+        window = self.open_app("STAFF")
+        self.assertEqual(self.home_groups(), [("Cashier", ["Check Scan Review"])])
+
+        grants.append("setup_report_watcher")
+        self.write_policy()
+        window.show_home()
+        self.assertEqual(self.home_groups(), [("Cashier", ["Check Scan Review", "Set Up Report Watcher"])])
+
     def test_timestamped_outputs_refresh_on_selection_review_and_rerun(self):
         window = self.open_app()
         for workflow_id in ("refund_review", "graduate_contract_recon", "trends"):
@@ -254,6 +329,74 @@ class QtGuiTests(unittest.TestCase):
         self.assertEqual(captured[0].mode, WorkflowMode.PRODUCTION)
         self.assertEqual(captured[0].parameters["banner_source"], "sql")
         self.assertNotIn("frst_file", captured[0].parameters)
+
+    def test_student_testing_type_switch_preserves_separate_inputs_and_reviews(self):
+        window = self.open_app()
+        window.show_workflow(get_workflow("population_testing"))
+        page = window.current_page
+        selector = page.inputs["testing_type"]
+        choices = {button.text(): button for button in selector.options.buttons()}
+        self.assertEqual(set(choices), {"Fee Assessment", "1098-T"})
+        self.assertEqual(selector.text(), "Fee Assessment")
+        self.assertNotIn("tax_year", page.inputs)
+        self.assertNotIn("Additional Accounts", page.inputs["staff_names"].toPlainText())
+        semester = self.root / "semester.xlsx"
+        semester.touch()
+        page.inputs["input_file"].setText(str(semester))
+        page.inputs["staff_names"].setPlainText("Semester Tester")
+        percent = page.inputs["sample_percent"]
+        percent.setText("invalid")
+        page._run()
+        self.assertFalse(page.error.isHidden())
+
+        choices["1098-T"].click()
+        self.assertTrue(page.error.isHidden())
+        self.assertFalse(percent.isVisibleTo(page))
+        self.assertEqual(float(page.inputs["sample_percent"].text()), 25)
+        self.assertNotIn("Additional Accounts", page.inputs["staff_names"].toPlainText())
+        self.assertEqual(page.inputs["input_file"].text(), "")
+        self.assertEqual(page.inputs["output_file"].text(), "")
+        annual = self.root / "annual.xlsx"
+        annual.touch()
+        page.inputs["input_file"].setText(str(annual))
+        page.inputs["output_file"].setText(str(self.root / "annual-result.xlsx"))
+        page.inputs["staff_names"].setPlainText("Annual Tester")
+        year = page.inputs["tax_year"]
+        year.setValue(2025)
+        page.inputs["sample_percent"].clear()
+        with self.assertRaisesRegex(ValueError, "Enter a sample percentage"):
+            page._parse_parameters()
+        for invalid in ("0", "-1", "2.5"):
+            page.inputs["students_per_environment"].setText(invalid)
+            with self.assertRaises(ValueError):
+                page._parse_parameters()
+        page.inputs["students_per_environment"].setText("100")
+        with patch.object(page, "_confirm", return_value=False) as confirm:
+            page._run()
+        context = confirm.call_args.args[0]
+        self.assertEqual(context.workflow_id, "population_testing")
+        self.assertIsNone(context.mode)
+        self.assertEqual(context.parameters, {
+            "sample_percent": None, "students_per_environment": 100,
+            "testing_type": "1098-T", "tax_year": 2025, "staff_names": ("Annual Tester",),
+            "input_file": annual, "output_file": self.root / "annual-result.xlsx",
+        })
+
+        choices["Fee Assessment"].click()
+        self.assertFalse(year.isVisibleTo(page))
+        self.assertEqual(percent.text(), "invalid")
+        percent.setText("30")
+        params = page._parse_parameters()
+        self.assertEqual(params["testing_type"], "Fee Assessment")
+        self.assertEqual(params["input_file"], semester)
+        self.assertEqual(params["staff_names"], ("Semester Tester",))
+        self.assertEqual(params["sample_percent"], 30)
+        self.assertIsNone(params["students_per_environment"])
+        page.inputs["students_per_environment"].setText("100")
+        self.assertEqual(page._parse_parameters(), {**params, "students_per_environment": 100})
+        self.assertNotIn("tax_year", params)
+        choices["1098-T"].click()
+        self.assertEqual(page._parse_parameters(), context.parameters)
 
     def test_refund_admin_source_selection_and_manual_validation(self):
         window = self.open_app()
@@ -605,6 +748,74 @@ class QtGuiTests(unittest.TestCase):
             page._run("connect")
         run.assert_not_called()
         self.assertTrue(window.connections_button.isHidden())
+
+    def _open_learned_makers(self, window):
+        from app.gui.pages.learned_makers import LearnedMakersDialog
+
+        snapshot = self.policy.parent / f"check_makers.{'a' * 32}.json"
+        snapshot.write_text(json.dumps({"version": 1, "corrections": [
+            {"detected": "n0rth shore llc", "approved": "North Shroe LLC"},
+            {"detected": "example dental", "approved": "Example Dental Inc"},
+        ]}), encoding="utf-8")
+        window.show_workflow(get_workflow("check_scan_review"))
+        manage, = [button for button in window.current_page.findChildren(QPushButton)
+                   if button.text() == "Manage learned makers"]
+        opened = []
+        with patch.object(LearnedMakersDialog, "exec", lambda dialog: opened.append(dialog)):
+            manage.click()
+        dialog, = opened
+        self.assertEqual(dialog.table.rowCount(), 2)
+        return dialog
+
+    def test_check_admin_can_filter_edit_delete_and_restore_learned_makers(self):
+        dialog = self._open_learned_makers(self.open_app())
+        table = dialog.table
+
+        def matching_rows():
+            return [row for row in range(table.rowCount()) if not table.isRowHidden(row)]
+
+        dialog.search.setText("N0RTH")
+        row, = matching_rows()
+        self.assertEqual(table.item(row, 1).text(), "North Shroe LLC")
+        table.setCurrentCell(row, 1)
+        with patch.object(QInputDialog, "getText", return_value=("North Shore LLC", True)):
+            dialog.edit_button.click()
+        row, = matching_rows()
+        self.assertEqual(table.item(row, 2).text(), "North Shore LLC")
+        table.setCurrentCell(row, 1)
+        with patch.object(QMessageBox, "question", return_value=QMessageBox.StandardButton.No) as prompt:
+            dialog.delete_button.click()
+        self.assertEqual(prompt.call_args.args[-1], QMessageBox.StandardButton.No)
+        self.assertEqual(matching_rows(), [row])
+        with patch.object(QMessageBox, "question", return_value=QMessageBox.StandardButton.Yes):
+            dialog.delete_button.click()
+            self.assertEqual(matching_rows(), [])
+            dialog.show_deleted.setChecked(True)
+            row, = matching_rows()
+            table.setCurrentCell(row, 1)
+            dialog.restore_button.click()
+        dialog.show_deleted.setChecked(False)
+        row, = matching_rows()
+        self.assertEqual(table.item(row, 1).text(), "North Shroe LLC")
+        dialog.close()
+
+    def test_cashier_workflow_grant_does_not_allow_maker_management_after_demotion(self):
+        self.payload["users"]["STAFF"]["view"] = "administrator"
+        self.payload["views"]["cashier"]["workflows"] = ["check_scan_review"]
+        self.write_policy()
+        window = self.open_app("STAFF")
+        dialog = self._open_learned_makers(window)
+        dialog.table.setCurrentCell(0, 1)
+        self.payload["users"]["STAFF"]["view"] = "cashier"
+        self.write_policy()
+        with patch.object(QMessageBox, "question", return_value=QMessageBox.StandardButton.Yes):
+            dialog.delete_button.click()
+        self.assertTrue(dialog.error.text())
+        dialog.close()
+        window.show_workflow(get_workflow("check_scan_review"))
+        self.assertIsInstance(window.current_page, WorkflowDetailPage)
+        self.assertFalse(any(button.text() == "Manage learned makers"
+                             for button in window.current_page.findChildren(QPushButton)))
 
     def test_revocation_is_checked_before_opening_workflow(self):
         window = self.open_app()
