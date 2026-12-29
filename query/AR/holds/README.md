@@ -55,50 +55,64 @@ with a CO hold. For a due-date-based amount and CO exclusion, see the separate
 
 ## Prior-term nonpayment review
 
-From **0.33.0**, [`prior_term_nonpayment.sql`](prior_term_nonpayment.sql) returns
-one row per student actively registered in the selected Spring or Fall term
-with a positive balance in a covered prior term or an incomplete covered-term
-balance. It uses the registration and financial records available at run time.
+Use [`prior_term_nonpayment.sql`](prior_term_nonpayment.sql) to review active
+registrations for possible nonpayment drops. Enter the Spring (`YYYY10`) or
+Fall (`YYYY80`) semester being reviewed, even if it has not started. The report
+uses the latest available registration and payment data. It does not drop
+students or update Banner.
 
-| Registration term | Prior charge terms checked | Example |
-| --- | --- | --- |
-| Fall (`YYYY80`) | Spring and Summer of the same year | `202680` checks `202610` and `202655` |
-| Spring (`YYYY10`) | Fall of the preceding year | `202710` checks `202680` |
+The original [issue #57](https://github.com/JoshuaKosakowsky/HigherEd_Automation/issues/57)
+and [PR #48](https://github.com/JoshuaKosakowsky/HigherEd_Automation/pull/48)
+describe the earlier seasonal limits. This review now checks **every earlier
+term** because unpaid charges can survive several registration cycles. The
+two columns below replace the seasonal balances and `Prior Balance Owed`.
 
-Active registration means at least one `SFRSTCR` course with
-`STVRSTS_INCL_SECT_ENRL = Y`. The section count uses distinct CRNs and includes
-zero-credit registrations. Waitlisted, dropped, and withdrawn sections are
-excluded when Banner flags those statuses as excluded from section enrollment. Summer
-is a debt term for Fall and is outside the supported registration terms.
+- **Current Charges** shows the remaining charges for the selected semester.
+  This amount can be zero. Current charges alone never qualify a student.
+- **Past Charges** totals remaining charges from all earlier six-digit Banner
+  terms, including summers. Future charges are excluded from both columns.
+  An undated posting, such as `000000`, cannot establish prior debt.
 
-Each prior balance sums the signed remaining `TBRACCD_BALANCE` for charge
-detail types (`TBBDETC_TYPE_IND = C`) within that source term, rounds to cents,
-and floors credits at zero. Banner's charge balance already reflects payments
-applied to the charge, including payments posted in a different term. Applying
-an unapplied payment is a separate Banner operation. `Unapplied Payment Found`
-flags any known payment row with a negative remaining balance, in any term, for
-manual review. The report screens any positive cent balance and uses no separate
-due-date, aid, sponsorship, payment-plan, or hold exception filter.
+Active registration requires at least one `SFRSTCR` course with
+`STVRSTS_INCL_SECT_ENRL = Y`. Count distinct CRNs, including zero-credit
+registrations. A waitlisted, dropped or withdrawn section does not count
+when Banner excludes its status from section enrollment.
 
-An in-scope term with no debt displays zero. An out-of-scope term displays
-blank. Missing charge balances or unknown or duplicate detail-code definitions
-leave the affected amount and `Prior Balance Owed` blank and add a review note.
-The other term's known amount remains visible. Otherwise the total is the sum
-of the covered amounts owed. Missing or duplicate current identities are marked
-for review. The report lists distinct `SPRHOLD` codes active on the database's
-current date. A hold must have started (or have a blank start) and end strictly
-after today. A blank end date leaves the hold out of this list. All students meeting
-the registration and balance rules remain eligible for the report regardless
-of which holds they have. Hold codes are context for staff review.
+For each source term, sum signed remaining `TBRACCD_BALANCE` on charges
+(`TBBDETC_TYPE_IND = C`), round to cents and floor credits at zero. Applied
+payments already reduce the original charge, even if posted to another term.
+A negative remaining payment balance in any term sets `Unapplied Payment Found`
+for manual review. The report does not assign that payment to a charge.
 
-| Synthetic example | Expected result |
+A student must have positive **Past Charges** and a positive **all-term net
+account balance** when both are known. This separate account check prevents
+a fully offset account from appearing because an old charge is still open.
+It sums posted `TBRACCD_AMOUNT` for charges minus payments across all activity,
+including future and undated postings, preserving reversals and rounding the
+result to cents. A known zero or negative account balance always excludes
+the student. A known zero past balance also excludes them.
+
+Missing charge balances or ambiguous detail codes leave the affected charge
+column blank. A missing posted amount or unknown or duplicate classification
+makes the account net uncertain. When either eligibility amount is unknown and
+the other does not rule out the student, keep the row with **Review Notes**.
+Verify these rows in Banner before any drop decision. The notes also flag
+incomplete current charges and missing or duplicate current identities.
+
+Active holds are context only. The report lists distinct `SPRHOLD` codes with
+a start date through today or blank and an end date strictly after today.
+There are no separate due-date, hold, aid, sponsorship or payment-plan exclusions.
+
+| Synthetic case for registration in `202710` | Result |
 | --- | --- |
-| Fall registration, $100 Spring charge with $60 applied and $25 Summer debt | One row with $40 Spring, $25 Summer, and $65 total |
-| Fall registration, $100 Summer charge fully paid from a Fall payment | No candidate from that charge |
-| Fall registration, $100 open Summer charge and a $100 unapplied credit posted in Fall | $100 Summer and an unapplied-payment review note |
-| Spring registration, $50 prior Fall and $30 prior Summer | $50 Fall only |
-| Waitlisted sections only, or an active registration with only target-term debt | No candidate |
-| Active registration, prior-term balance missing, active PP and AU holds | Blank total with a review note and both hold codes |
+| $500 current, no prior debt, $300 future | Excluded |
+| $500 current, $25 from `201080` | $500 current and $25 past |
+| $500 current, $50 from `202680` and $10 from `201080` | $500 current and $60 past |
+| No current charges, $0.01 from `202655` | $0 current and $0.01 past |
+| $100 open from `202680`, $100 unapplied payment, nothing else | Excluded because the net is zero |
+| Same $100 charge and payment plus $50 current | $50 current and $100 past with a payment warning |
+| Missing prior charge balance, positive account net | Blank past amount and a review note |
+| Waitlist only, $100 prior debt | Excluded |
 
 ### Publish in Insights
 
@@ -106,7 +120,7 @@ of which holds they have. Hold codes are context for staff review.
    [`validate_hold_schema.sql`](validate_hold_schema.sql). Confirm the report's
    `SFRSTCR`, `STVRSTS`, `TBRACCD`, `TBBDETC`, `SPRIDEN`, and `SPRHOLD` columns
    are `FOUND`. Use the same database for the report.
-2. Create a new native SQL question and paste the entire
+2. Create a native SQL question or update the existing saved question with the entire
    [`prior_term_nonpayment.sql`](prior_term_nonpayment.sql) file. Keep the
    `{{registration_term}}` placeholder unquoted in the SQL editor.
 3. In the Variables panel, set `registration_term` to **Text**, use an input

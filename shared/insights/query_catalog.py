@@ -128,12 +128,12 @@ QUERIES: tuple[InsightsQuery, ...] = (
     InsightsQuery(
         "prior_term_nonpayment", "Holds", "Prior-term nonpayment review",
         "AR/holds/prior_term_nonpayment.sql",
-        "Enter a Fall (80) registration term to check Spring and Summer balances, or a Spring (10) "
-        "term to check the preceding Fall. One row per actively registered student with prior-term "
-        "debt or a balance requiring review. Includes active holds and flags unapplied payments.",
+        "Enter a Spring (10) or Fall (80) registration term. Review active students with unpaid "
+        "charges from any earlier term. Excludes zero or negative all-term account balances. "
+        "Check review notes for incomplete balances and unapplied payments.",
         term_variable="registration_term", allowed_term_suffixes=("10", "80"),
         administrator_only=True, result_count_column="Report Row Count",
-        page_order='"Prior Balance Owed" DESC NULLS LAST, "CWID"',
+        page_order='"Past Charges" DESC NULLS LAST, "CWID"',
     ),
     InsightsQuery(
         "late_fee_student_review", "Late fees", "Student detail and population verification",
