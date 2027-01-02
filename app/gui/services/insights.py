@@ -12,6 +12,7 @@ from app.gui.models import WorkflowContext, WorkflowResult
 from app.gui.services.access import (
     AccessConfigurationError, get_current_login, load_access_configuration,
 )
+from data_processing.sfra import write_gjrpsim_csv
 from shared.insights.auth import InsightsAuthenticationError
 from shared.insights.all_date_activity import extract_all_date_activity
 from shared.insights.banner_activity import (
@@ -31,6 +32,7 @@ from shared.insights.session_auth import (
 from shared.insights.session_cache import DailyInsightsSessionCache, InsightsCredentialError
 from shared.mines_paths import get_shared_gui_access_path
 from shared.progress import ProgressReporter
+from shared.workflow_errors import WorkflowUserError
 from shared.workflow_logging import report_log_context
 
 
@@ -127,6 +129,7 @@ def run_insights_connection(context: WorkflowContext) -> WorkflowResult:
             if not cached or not cached.matches(settings) or not cached.is_valid():
                 _login_required()
         output_path = None
+        gjrpsim_directory = None
         if action == "query_export":
             selected_query = context.parameters.get("query_id")
             if not isinstance(selected_query, str):
@@ -163,14 +166,24 @@ def run_insights_connection(context: WorkflowContext) -> WorkflowResult:
                 )
             except ValueError as error:
                 raise InsightsConfigurationError(str(error)) from None
-            selected_path = context.parameters.get("output_path")
-            if not isinstance(selected_path, (str, Path)):
-                raise InsightsConfigurationError("Choose an Excel output file.")
-            output_path = Path(selected_path)
-            if output_path.suffix.lower() != ".xlsx" or not output_path.is_absolute():
-                raise InsightsConfigurationError("Choose an absolute .xlsx output path.")
-            if output_path.exists():
-                raise InsightsConfigurationError("That workbook already exists. Choose a new filename.")
+            if "gjrpsim_directory" in context.parameters:
+                if query.query_id != "sfra_eligible_students" or "output_path" in context.parameters:
+                    raise InsightsConfigurationError("Choose the SFRA report and a single CSV destination.")
+                if settings.environment != context.mode.value:
+                    raise InsightsConfigurationError("The SFRA connection does not match the selected environment.")
+                folder = context.parameters["gjrpsim_directory"]
+                if not isinstance(folder, (str, Path)) or not Path(folder).is_absolute() or not Path(folder).is_dir():
+                    raise InsightsConfigurationError("Choose an existing folder for the GJRPSIM CSV.")
+                gjrpsim_directory = Path(folder)
+            else:
+                selected_path = context.parameters.get("output_path")
+                if not isinstance(selected_path, (str, Path)):
+                    raise InsightsConfigurationError("Choose an Excel output file.")
+                output_path = Path(selected_path)
+                if output_path.suffix.lower() != ".xlsx" or not output_path.is_absolute():
+                    raise InsightsConfigurationError("Choose an absolute .xlsx output path.")
+                if output_path.exists():
+                    raise InsightsConfigurationError("That workbook already exists. Choose a new filename.")
         client, method = build_authenticated_client(
             settings,
             browser="chrome",
@@ -194,6 +207,19 @@ def run_insights_connection(context: WorkflowContext) -> WorkflowResult:
                     result = _read_report(client, query, rendered_sql, context.progress)
                 if query.include_environment:
                     result.insert(0, "Environment", settings.environment)
+                if gjrpsim_directory is not None:
+                    if result.empty:
+                        return WorkflowResult(True, f"{settings.environment}: no eligible students. No CSV created.")
+                    try:
+                        csv_path = write_gjrpsim_csv(result, gjrpsim_directory, settings.environment)
+                    except FileExistsError:
+                        return WorkflowResult(False, "GJRPSIM filename already exists. No file was replaced.")
+                    except (OSError, ValueError):
+                        return WorkflowResult(False, "Could not save the GJRPSIM CSV. Check the selected folder.")
+                    return WorkflowResult(
+                        True, f"{settings.environment}: saved {len(result):,} students locally. "
+                        f"No Banner changes. CSV: {csv_path}", output_path=csv_path,
+                    )
                 _export_query(result, output_path)
                 return WorkflowResult(
                     True,
@@ -211,7 +237,7 @@ def run_insights_connection(context: WorkflowContext) -> WorkflowResult:
             "Sign-in may be needed tomorrow or earlier if the server expires your session."
         ))
     except (
-        AccessConfigurationError,
+        AccessConfigurationError, WorkflowUserError,
         InsightsAuthenticationError, InsightsBrowserAuthenticationError,
         InsightsAPIError, InsightsConfigurationError, InsightsSessionError,
         InsightsCredentialError,

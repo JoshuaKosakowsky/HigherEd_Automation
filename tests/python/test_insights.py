@@ -18,9 +18,10 @@ from shared.insights.auth import (
 )
 from shared.insights.client import InsightsAPIError, InsightsClient
 from shared.insights.browser_auth import (
-    _extract_sso_jwt, _is_experience_page, _is_mines_dashboard,
+    _extract_sso_jwt,
     _submit_mines_password, _submit_mines_username, capture_sso_jwt,
 )
+from mymines.navigation import is_experience_page, is_mines_dashboard
 from mymines.credentials import MyMinesCredential, MyMinesCredentialStore, SERVICE, ENTRY
 from shared.insights.config import (
     InsightsConfigurationError,
@@ -147,13 +148,13 @@ class MyMinesBrowserLoginTests(unittest.TestCase):
         page = MagicMock()
         page.url = "https://my.mines.edu/app/UserHome"
         page.get_by_role.return_value.is_visible.return_value = True
-        self.assertTrue(_is_mines_dashboard(page))
+        self.assertTrue(is_mines_dashboard(page))
         page.url = "https://my.mines.edu.attacker.example/app/UserHome"
-        self.assertFalse(_is_mines_dashboard(page))
+        self.assertFalse(is_mines_dashboard(page))
         page.url = "https://experience-test.example.edu/comtemp/"
-        self.assertTrue(_is_experience_page(page, "https://experience-test.example.edu/comtemp"))
+        self.assertTrue(is_experience_page(page, "https://experience-test.example.edu/comtemp"))
         page.url = "https://experience-test.example.edu:8443/comtemp/"
-        self.assertFalse(_is_experience_page(page, "https://experience-test.example.edu/comtemp"))
+        self.assertFalse(is_experience_page(page, "https://experience-test.example.edu/comtemp"))
 
 
 class FakeInsightsClient:

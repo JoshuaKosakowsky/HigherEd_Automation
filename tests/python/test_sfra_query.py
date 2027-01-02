@@ -1,5 +1,7 @@
 """Exercise the actual SFRA query and export against synthetic Banner rows."""
 
+import csv
+from datetime import datetime
 import sqlite3
 import tempfile
 import unittest
@@ -11,7 +13,9 @@ import pandas as pd
 
 from app.gui.models import WorkflowContext, WorkflowMode
 from app.gui.services.insights import run_insights_connection
+from data_processing.sfra import write_gjrpsim_csv
 from shared.insights.query_catalog import get_query
+from shared.workflow_errors import WorkflowUserError
 
 
 TERMS = "209910, 209955"
@@ -143,3 +147,92 @@ class SfraQueryTests(unittest.TestCase):
             workbook = pd.read_excel(output)
             self.assertEqual(list(workbook.columns), ["id", "last_name", "first_name"])
             self.assertEqual(workbook["id"].tolist(), [f"TEST-{pidm:04}" for pidm in range(1, 1002)])
+
+            csv_params = dict(params, gjrpsim_directory=directory)
+            del csv_params["output_path"]
+            result = run_insights_connection(WorkflowContext("insights_query_export", csv_params, WorkflowMode.TEST))
+            self.assertTrue(result.success, result.message)
+            self.assertEqual(client.run_sql.call_count, 4)
+            with result.output_path.open(encoding="utf-8", newline="") as stream:
+                rows = list(csv.reader(stream))
+            self.assertEqual(rows[0], ["ID", "Last Name"])
+            self.assertEqual(rows[1:], workbook[["id", "last_name"]].values.tolist())
+
+    def test_gjrpsim_requires_admin_matching_environment_and_complete_sfra_result(self):
+        client = MagicMock()
+        client.__enter__.return_value = client
+        client.run_sql.side_effect = lambda sql: pd.read_sql_query(sql, self.db)
+        profile = SimpleNamespace(settings=SimpleNamespace(environment="TEST"), experience_url="")
+        with (
+            tempfile.TemporaryDirectory() as directory,
+            patch("app.gui.services.insights.load_department_profiles", return_value={"TEST": profile}),
+            patch("app.gui.services.insights.get_shared_gui_access_path", return_value=Path(directory) / "access.json"),
+            patch("app.gui.services.insights.load_access_configuration") as policy,
+            patch("app.gui.services.insights.build_authenticated_client", return_value=(client, "cached")) as build,
+        ):
+            def run(**changes):
+                params = {"action": "query_export", "query_id": self.query.query_id,
+                          "term_code": TERMS, "hold_cutoff": CUTOFF, "gjrpsim_directory": directory}
+                return run_insights_connection(WorkflowContext(
+                    "insights_query_export", {**params, **changes}, WorkflowMode.TEST,
+                ))
+
+            policy.return_value.is_administrator.return_value = False
+            self.assertFalse(run().success)
+            policy.return_value.is_administrator.return_value = True
+            self.assertFalse(run(query_id="last_month_payment", term_code=None, hold_cutoff=None).success)
+            self.assertFalse(run(output_path=str(Path(directory) / "other.xlsx")).success)
+            self.assertFalse(run(gjrpsim_directory="relative").success)
+            profile.settings.environment = "PROD"
+            self.assertFalse(run().success)
+            build.assert_not_called()
+            profile.settings.environment = "TEST"
+            empty = run()
+            self.assertTrue(empty.success, empty.message)
+            self.assertIsNone(empty.output_path)
+            self.assertIn("no eligible", empty.message)
+            self.add_identity(1)
+            self.db.execute("INSERT INTO saturn.sfbrgrp VALUES (1, '209910', 'GROUP1')")
+            client.run_sql.side_effect = lambda sql: pd.read_sql_query(sql, self.db).assign(
+                **{"Report Row Count": 2},
+            )
+            self.assertFalse(run().success)
+            self.assertEqual(list(Path(directory).iterdir()), [])
+
+
+class GjrpsimCsvTests(unittest.TestCase):
+    def setUp(self):
+        self.directory = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.students = pd.DataFrame({
+            "id": ["00001", "TEST-2"], "last_name": ['García, "Test"', None],
+            "first_name": ["Omit", "Omit"],
+        })
+
+    def test_template_bytes_unique_same_second_names_and_no_overwrite(self):
+        with (
+            patch("data_processing.sfra.datetime") as clock,
+            patch("data_processing.sfra.secrets.token_hex", side_effect=["abcdef12", "123456ab", "abcdef12"]),
+        ):
+            clock.now.return_value = datetime(2099, 1, 2, 3, 4, 5)
+            first = write_gjrpsim_csv(self.students, self.directory, "TEST")
+            second = write_gjrpsim_csv(self.students, self.directory, "TEST")
+            self.assertEqual(first.name, "GJRPSIM_TEST_20990102_030405_abcdef12.csv")
+            self.assertNotEqual(first, second)
+            with self.assertRaises(FileExistsError):
+                write_gjrpsim_csv(self.students.iloc[:1], self.directory, "TEST")
+        self.assertEqual(set(self.directory.iterdir()), {first, second})
+        self.assertEqual(first.read_bytes(), (
+            'ID,Last Name\r\n00001,"García, ""Test"""\r\nTEST-2,\r\n'
+        ).encode("utf-8"))
+
+    def test_invalid_data_leaves_no_partial_file_or_identifiers_in_errors(self):
+        for students in (
+            self.students.iloc[:0], self.students.drop(columns="id"),
+            self.students.assign(last_name=["Example", "Example\nOther"]),
+            *(self.students.assign(id=["TEST-1", value]) for value in
+              (None, "", " ", "TEST-1", "TEST,2", 123, "TEST-2 ")),
+        ):
+            with self.subTest(), self.assertRaises(WorkflowUserError) as caught:
+                write_gjrpsim_csv(students, self.directory, "TEST")
+            self.assertNotIn("TEST-", str(caught.exception))
+            self.assertEqual(list(self.directory.iterdir()), [])

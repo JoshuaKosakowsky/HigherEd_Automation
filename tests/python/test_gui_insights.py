@@ -797,6 +797,36 @@ class ConnectionsPageTests(unittest.TestCase):
                 self.page._poll()
         self.assertEqual(self.executor.run_async.call_count, 2)
 
+    def test_gjrpsim_only_for_sfra_uses_selected_folder_and_same_cutoff(self):
+        button = self.page.actions["gjrpsim"]
+        self.assertTrue(button.isHidden())
+        self.page.queries.setCurrentIndex(self.page.queries.findData("sfra_eligible_students"))
+        self.assertFalse(button.isHidden())
+        self.page.sfra_terms.setText("209910, 209955")
+        self.page._save_sfra_cutoff(QDate(2098, 11, 4))
+        with (
+            tempfile.TemporaryDirectory() as directory,
+            patch.object(QFileDialog, "getExistingDirectory", side_effect=["", directory]),
+            patch.object(QFileDialog, "getSaveFileName") as save,
+        ):
+            button.click()
+            self.executor.run_async.assert_not_called()
+            button.click()
+            save.assert_not_called()
+            self.assertFalse(button.isEnabled())
+            context = self.executor.run_async.call_args.args[1]
+            self.assertEqual(context.mode, WorkflowMode.TEST)
+            self.assertEqual(context.parameters, {
+                "action": "query_export", "query_id": "sfra_eligible_students",
+                "term_code": "209910, 209955", "hold_cutoff": "2098-11-04",
+                "gjrpsim_directory": str(Path(directory).resolve()),
+            })
+            self.results.put(WorkflowResult(True, "Exported"))
+            self.page._poll()
+            self.assertTrue(button.isEnabled())
+        self.page.queries.setCurrentIndex(self.page.queries.findData("last_month_payment"))
+        self.assertTrue(button.isHidden())
+
     def test_sfra_calendar_saves_only_confirmed_date_and_restores_it(self):
         self.page.queries.setCurrentIndex(self.page.queries.findData("sfra_eligible_students"))
         self.assertEqual(self.page.sfra_cutoff_button.text(), "Choose date…")

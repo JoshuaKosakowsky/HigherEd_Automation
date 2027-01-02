@@ -136,7 +136,7 @@ class ConnectionsPage(QScrollArea):
 
         export_card, export = card()
         export.addWidget(label("Export an approved report", "section"))
-        export.addWidget(label("Choose a report and save the workbook to an approved location.", "muted"))
+        export.addWidget(label("Choose a report and save it to an approved location.", "muted"))
         export.addWidget(label("Report", "field"))
         self.queries = QComboBox()
         self.queries.setAccessibleName("Insights query")
@@ -165,6 +165,9 @@ class ConnectionsPage(QScrollArea):
         cutoff_controls.addWidget(button("Use today", lambda: self._save_sfra_cutoff(QDate.currentDate())))
         cutoff_controls.addStretch()
         sfra_form.addRow("AB hold cutoff date (inclusive)", cutoff_controls)
+        sfra_form.addRow(label(
+            "GJRPSIM saves ID and last name locally. It does not upload data or apply holds.", "muted",
+        ))
         export.addWidget(self.sfra_inputs)
         self.activity_inputs = QWidget()
         activity_form = QFormLayout(self.activity_inputs)
@@ -210,6 +213,11 @@ class ConnectionsPage(QScrollArea):
         )
         export_actions = QHBoxLayout()
         export_actions.addWidget(self.actions["query_export"])
+        self.actions["gjrpsim"] = button(
+            "Run SFRA and save GJRPSIM CSV",
+            lambda checked=False: self._run("query_export", gjrpsim=True),
+        )
+        export_actions.addWidget(self.actions["gjrpsim"])
         export_actions.addStretch()
         export.addLayout(export_actions)
         layout.addWidget(export_card)
@@ -260,6 +268,7 @@ class ConnectionsPage(QScrollArea):
         self.term_label.setVisible(requires_term)
         self.term.setVisible(requires_term)
         self.sfra_inputs.setVisible(query.requires_sfra_parameters)
+        self.actions["gjrpsim"].setVisible(query.requires_sfra_parameters)
         self.activity_inputs.setVisible(query.requires_activity_parameters)
         self.all_date_inputs.setVisible(bool(query.default_detail_codes))
         if query.default_detail_codes and self._all_date_query_id != query.query_id:
@@ -355,7 +364,7 @@ class ConnectionsPage(QScrollArea):
             QMessageBox.warning(self, "Saved login unavailable", str(error))
         self._refresh()
 
-    def _run(self, action: str) -> None:
+    def _run(self, action: str, *, gjrpsim: bool = False) -> None:
         if self.result_queue is not None or self.executor.is_running or not self.authorize():
             return
         environment = self.mode.currentData()
@@ -384,29 +393,32 @@ class ConnectionsPage(QScrollArea):
             except (OSError, ValueError) as error:
                 QMessageBox.warning(self, "Query input needed", str(error))
                 return
-            suggested_name = (
-                f"{query.query_id}_{environment.lower()}_"
-                f"{datetime.now():%Y%m%d_%H%M%S}.xlsx"
-            )
-            filename, _ = QFileDialog.getSaveFileName(
-                self, f"Save {query.title}",
-                str(Path.home() / suggested_name), "Excel workbooks (*.xlsx)",
-            )
-            if not filename:
-                return
-            if not self.authorize():
-                return
-            output_path = Path(filename).resolve()
-            if output_path.exists():
-                QMessageBox.warning(
-                    self, "Workbook already exists", "Choose a new filename for this export."
+            parameters = {"action": action, "query_id": query.query_id}
+            if gjrpsim:
+                directory = QFileDialog.getExistingDirectory(
+                    self, f"Choose a folder for the {environment} GJRPSIM CSV", str(Path.home()),
                 )
-                return
-            parameters = {
-                "action": action,
-                "query_id": query.query_id,
-                "output_path": str(output_path),
-            }
+                if not directory or not self.authorize():
+                    return
+                parameters["gjrpsim_directory"] = str(Path(directory).resolve())
+            else:
+                suggested_name = (
+                    f"{query.query_id}_{environment.lower()}_"
+                    f"{datetime.now():%Y%m%d_%H%M%S}.xlsx"
+                )
+                filename, _ = QFileDialog.getSaveFileName(
+                    self, f"Save {query.title}",
+                    str(Path.home() / suggested_name), "Excel workbooks (*.xlsx)",
+                )
+                if not filename or not self.authorize():
+                    return
+                output_path = Path(filename).resolve()
+                if output_path.exists():
+                    QMessageBox.warning(
+                        self, "Workbook already exists", "Choose a new filename for this export."
+                    )
+                    return
+                parameters["output_path"] = str(output_path)
             if term_code is not None:
                 parameters["term_code"] = term_code
             if hold_cutoff is not None:

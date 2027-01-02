@@ -6,6 +6,7 @@ from time import monotonic
 from urllib.parse import parse_qs, urlsplit
 
 from mymines.credentials import MyMinesCredential, MyMinesCredentialStore
+from mymines.navigation import is_experience_page, is_mines_dashboard, is_mines_page
 from shared.browser_profile import get_automation_browser_profile
 from shared.insights.auth import exchange_sso_jwt
 from shared.insights.config import InsightsSettings
@@ -148,7 +149,7 @@ def capture_sso_jwt(
                             break
                         if (
                             experience_url and not opened_experience
-                            and _is_mines_dashboard(active_page)
+                            and is_mines_dashboard(active_page)
                         ):
                             stage = "opening the selected Experience environment"
                             opened_experience = True
@@ -186,7 +187,7 @@ def capture_sso_jwt(
                                 print("Finish MyMines sign-in manually in the browser.", flush=True)
                         if (
                             opened_experience and not opened_reporting
-                            and _is_experience_page(active_page, experience_url)
+                            and is_experience_page(active_page, experience_url)
                         ):
                             reporting = active_page.get_by_role("tab", name="Reporting", exact=True)
                             if reporting.count() == 1 and reporting.is_visible():
@@ -197,7 +198,7 @@ def capture_sso_jwt(
                                     print("Select Reporting manually in Experience.", flush=True)
                         if (
                             opened_reporting and not launched_insights
-                            and _is_experience_page(active_page, experience_url)
+                            and is_experience_page(active_page, experience_url)
                         ):
                             launch = active_page.get_by_role("button", name="LAUNCH REPORTS", exact=True)
                             if launch.count() == 1 and launch.is_visible():
@@ -233,41 +234,8 @@ def capture_sso_jwt(
     return captured[0]
 
 
-def _is_mines_page(page) -> bool:
-    try:
-        url = urlsplit(page.url)
-        return url.scheme == "https" and url.hostname == "my.mines.edu"
-    except ValueError:
-        return False
-
-
-def _is_mines_dashboard(page) -> bool:
-    return (
-        _is_mines_page(page)
-        and urlsplit(page.url).path.startswith("/app/UserHome")
-        and page.get_by_role("link", name="My Apps", exact=True).is_visible()
-    )
-
-
-def _is_experience_page(page, experience_url: str) -> bool:
-    try:
-        actual = urlsplit(page.url)
-        expected = urlsplit(experience_url)
-        return (
-            actual.scheme == expected.scheme == "https"
-            and actual.hostname == expected.hostname
-            and (actual.port or 443) == (expected.port or 443)
-            and (
-                actual.path.startswith(expected.path.rstrip("/") + "/")
-                or actual.path.rstrip("/") == expected.path.rstrip("/")
-            )
-        )
-    except ValueError:
-        return False
-
-
 def _submit_mines_username(page, credential: MyMinesCredential) -> bool:
-    if not _is_mines_page(page):
+    if not is_mines_page(page):
         return False
     identifier = page.locator('input[name="identifier"]')
     next_button = page.get_by_role("button", name="Next", exact=True)
@@ -281,7 +249,7 @@ def _submit_mines_username(page, credential: MyMinesCredential) -> bool:
 def _submit_mines_password(
     page, credential: MyMinesCredential, *, username_confirmed: bool = False,
 ) -> bool:
-    if not _is_mines_page(page):
+    if not is_mines_page(page):
         return False
     password = page.locator('input[type="password"]')
     verify = page.get_by_role("button", name="Verify", exact=True)
