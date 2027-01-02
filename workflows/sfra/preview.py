@@ -15,7 +15,9 @@ from playwright.sync_api import BrowserContext, Frame, Locator, Page, sync_playw
 from playwright.sync_api import TimeoutError as PlaywrightTimeout
 
 from banner.browser import launch_banner_context
+from banner.config import get_banner_profile
 from banner.trailhead import open_test_form, open_test_home, verify_test_form, verify_test_page
+from shared.browser_session import current_browser
 from shared.insights.config import InsightsConfigurationError
 from shared.workflow_errors import WorkflowUserError
 
@@ -207,10 +209,14 @@ def inspect_population(page: Page) -> int:
     return lookup_population(page).count
 
 
-@contextmanager
-def _test_browser() -> Iterator[BrowserContext]:
+def _check_browser_environment() -> None:
     if any(os.environ.get(key) for key in ("DEBUG", "PWDEBUG", "SSLKEYLOGFILE")):
         raise WorkflowUserError("Disable DEBUG, PWDEBUG and SSLKEYLOGFILE before opening Chrome.")
+
+
+@contextmanager
+def _test_browser() -> Iterator[BrowserContext]:
+    _check_browser_environment()
     with sync_playwright() as playwright:
         context = launch_banner_context(playwright, accept_downloads=False)
         try:
@@ -223,8 +229,9 @@ def _test_browser() -> Iterator[BrowserContext]:
                 context.close()
 
 
-def _test_home(context: BrowserContext) -> Page:
-    page = context.pages[0] if context.pages else context.new_page()
+def _test_home(context: BrowserContext, page: Page | None = None) -> Page:
+    if page is None:
+        page = context.pages[0] if context.pages else context.new_page()
     page.bring_to_front()
     open_test_home(page)
     verify_test_page(page)
@@ -233,14 +240,24 @@ def _test_home(context: BrowserContext) -> Page:
 
 @contextmanager
 def test_session() -> Iterator[Page]:
-    """Yield a verified Trailhead TEST page and release the profile on exit."""
+    """Use a fresh, verified TEST tab in the desktop browser or a standalone session."""
+    owner = current_browser.get()
+    if owner is not None:
+        _check_browser_environment()
+        with owner.tabs(get_banner_profile()) as tabs:
+            tabs.page.set_default_timeout(10_000)
+            yield _test_home(tabs.context, tabs.page)
+        return
     with _test_browser() as context:
         yield _test_home(context)
 
 
 def wait_for_close(page: Page) -> None:
-    """Keep the entire review open even if Trailhead moved it to a new tab."""
-    if page.context.pages:
+    """The GUI keeps its browser open between jobs. Standalone runs own the window."""
+    if current_browser.get() is not None:
+        if not page.is_closed():
+            page.wait_for_event("close", timeout=0)
+    elif page.context.pages:
         page.context.wait_for_event("close", timeout=0)
 
 

@@ -81,13 +81,13 @@ def run_sfra(context: WorkflowContext) -> WorkflowResult:
         raise ValueError("Only an administrator can run SFRA Holds.")
     options = _options(context.parameters)
     report = context.progress.report
-    report("Opening Trailhead TEST. Complete MyMines sign-in and MFA in Chrome if prompted.")
+    report("Opening Trailhead TEST in the shared Chrome window. Complete any sign-in or MFA prompts.")
     try:
         with preview.test_session() as page:
             review = review_test.run(page, **options, report=report)
             if review.prepared and not options["submit_self_test"]:
-                report(f"Review {review.prepared:,} in Chrome. Close the automation window without submitting to finish.")
-                preview.wait_for_close(page)
+                report(f"Review {review.prepared:,} in Chrome. Close the schedule tab without submitting to finish.")
+                preview.wait_for_close(review.review_page or page)
             return _result(review)
     except WorkflowUserError as error:
         # The executor logs tracebacks. Keep only the workflow's staff-safe explanation.

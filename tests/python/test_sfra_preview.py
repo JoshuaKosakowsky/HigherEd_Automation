@@ -9,12 +9,16 @@ from playwright.sync_api import Error as PlaywrightError
 
 from banner import trailhead
 from banner.config import BANNER_ADMIN_TEST_URL
+from mymines.credentials import MyMinesCredential, MyMinesCredentialStore
 from shared.insights.config import load_department_profiles
 from shared.workflow_errors import WorkflowUserError
 from workflows.sfra import preview
 
 
 class TrailheadTests(unittest.TestCase):
+    def setUp(self):
+        self.saved_login = self.enterContext(patch.object(MyMinesCredentialStore, "load", return_value=None))
+
     def test_return_to_home_reuses_test_page_without_new_sign_in(self):
         profiles = load_department_profiles()
         page = MagicMock()
@@ -36,11 +40,118 @@ class TrailheadTests(unittest.TestCase):
     def test_sign_in_opens_only_configured_test_experience(self):
         profile = load_department_profiles()["TEST"]
         page = MagicMock()
-        page.url = profile.settings.sso_start_url
+        page.goto.side_effect = lambda url, **kwargs: setattr(page, "url", url)
         page.get_by_role.return_value.is_visible.return_value = True
         trailhead.open_test_home(page)
         self.assertEqual([call.args[0] for call in page.goto.call_args_list],
                          [profile.settings.sso_start_url, profile.experience_url])
+        self.assertEqual(page.url, profile.experience_url)
+        self.saved_login.assert_not_called()
+
+    def test_launch_uses_saved_login_once_and_waits_for_manual_mfa(self):
+        profile = load_department_profiles()["TEST"]
+        login = MyMinesCredential("synthetic.user", "synthetic-password")
+        self.saved_login.return_value = login
+        page = MagicMock()
+        identifier, password, next_button, verify, prompt = (MagicMock() for _ in range(5))
+        for field in (identifier, password, next_button, verify, prompt):
+            field.count.return_value = 1
+            field.is_visible.return_value = True
+        page.locator.side_effect = {
+            'input[name="identifier"]:visible, input[type="password"]:visible': identifier,
+            'input[name="identifier"]': identifier, 'input[type="password"]': password,
+        }.__getitem__
+        visible_link = MagicMock()
+        visible_link.is_visible.return_value = True
+        controls = {
+            "Next": next_button, "Verify": verify, "Verify with your password": prompt,
+            "My Apps": visible_link, "Trailhead Test home": visible_link,
+        }
+        page.get_by_role.side_effect = lambda role, *, name, exact: controls[name]
+        redirects = iter(["https://my.mines.edu/signin/mfa", profile.settings.sso_start_url])
+
+        def navigate(url, **kwargs):
+            page.url = "https://my.mines.edu/login" if url == profile.settings.sso_start_url else url
+
+        page.goto.side_effect = navigate
+        page.wait_for_timeout.side_effect = lambda _: setattr(page, "url", next(redirects))
+        trailhead.open_test_home(page)
+        self.saved_login.assert_called_once_with()
+        identifier.fill.assert_called_once_with(login.username)
+        next_button.click.assert_called_once()
+        password.fill.assert_called_once_with(login.password)
+        verify.click.assert_called_once()
+        self.assertEqual(page.url, profile.experience_url)
+
+    def test_startup_waits_through_mfa_and_transient_test_url_without_relaunch(self):
+        profile = load_department_profiles()["TEST"]
+        page = MagicMock()
+        page.context.pages = [page]
+        # A fresh profile can still be authenticating when the first document loads.
+        dashboard = profile.settings.sso_start_url
+        handoff = "https://my.mines.edu/signin/verify?private=example"
+        home = profile.experience_url
+        redirects = iter([dashboard, home, handoff, home + "/home"])
+
+        def navigate(url, **kwargs):
+            page.url = handoff if url == home else url
+
+        def tick(_):
+            page.url = next(redirects)
+
+        def link(role, *, name, exact):
+            self.assertEqual((role, exact), ("link", True))
+            result = MagicMock()
+            result.is_visible.return_value = (
+                (name == "My Apps" and page.url == dashboard)
+                or (name == "Trailhead Test home" and page.url == home + "/home")
+            )
+            return result
+
+        page.goto.side_effect = navigate
+        page.wait_for_timeout.side_effect = tick
+        page.get_by_role.side_effect = link
+        self.assertIs(preview._test_home(page.context), page)
+        self.assertEqual(page.url, home + "/home")
+        self.assertEqual([call.args[0] for call in page.goto.call_args_list], [dashboard, home])
+        page.context.new_page.assert_not_called()
+
+    def test_stalled_handoff_times_out_without_exposing_the_redirect(self):
+        profile = load_department_profiles()["TEST"]
+        page = MagicMock()
+        page.url = profile.settings.sso_start_url
+        page.get_by_role.return_value.is_visible.return_value = True
+
+        def navigate(url, **kwargs):
+            if url == profile.experience_url:
+                page.url = "https://my.mines.edu/signin/verify?private=example"
+
+        page.goto.side_effect = navigate
+        with patch.object(trailhead, "monotonic", side_effect=[0, 1, 2, 301]):
+            with self.assertRaisesRegex(WorkflowUserError, "five minutes") as stopped:
+                trailhead.open_test_home(page)
+        self.assertNotIn("private", str(stopped.exception))
+        self.assertEqual(page.goto.call_count, 2)
+
+    def test_startup_rejects_a_production_redirect_before_reading_any_controls(self):
+        page = MagicMock()
+        page.url = load_department_profiles()["PROD"].experience_url
+        with patch.object(trailhead, "monotonic", side_effect=[0, 1, 301]), self.assertRaisesRegex(
+            WorkflowUserError, "PROD"
+        ):
+            trailhead.open_test_home(page)
+        page.get_by_role.assert_not_called()
+        page.wait_for_timeout.assert_not_called()
+
+    def test_wrong_tenant_never_counts_as_test_home(self):
+        page = MagicMock()
+        page.url = load_department_profiles()["TEST"].experience_url + "-other"
+        page.get_by_role.return_value.is_visible.return_value = True
+        with patch.object(trailhead, "monotonic", side_effect=[0, 1, 301]), self.assertRaisesRegex(
+            WorkflowUserError, "five minutes"
+        ):
+            trailhead.open_test_home(page)
+        page.get_by_role.assert_not_called()
 
     def test_no_production_fallback(self):
         prod = load_department_profiles()["PROD"]

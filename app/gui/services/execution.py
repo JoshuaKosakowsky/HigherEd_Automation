@@ -5,10 +5,12 @@ from __future__ import annotations
 import logging
 import queue
 import threading
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from pathlib import Path
 
 from app.gui.models import WorkflowContext, WorkflowDefinition, WorkflowResult
+from shared.browser_session import DesktopBrowser
 from shared.cancellation import CancellationToken, WorkflowCancelled
 from shared.progress import ProgressReporter, ProgressUpdate
 from shared.workflow_errors import WorkflowUserError
@@ -44,6 +46,10 @@ class WorkflowExecutor:
         self._log_path = log_path
         self._lock = threading.Lock()
         self._running = False
+        # Sync Playwright objects must stay on the thread that created them.
+        self._worker = ThreadPoolExecutor(max_workers=1, thread_name_prefix="workflow")
+        self._browser = DesktopBrowser()
+        self._closed = False
         self._cancellation: CancellationToken | None = None
         self._progress = ProgressReporter()
 
@@ -64,12 +70,23 @@ class WorkflowExecutor:
     def log_directory(self) -> Path:
         return self._log_path.parent
 
+    def close(self) -> None:
+        """Release the app-owned browser on the worker after the last workflow."""
+        with self._lock:
+            if self._closed:
+                return
+            self._closed = True
+            self._worker.submit(self._browser.close)
+        self._worker.shutdown()
+
     def run_async(
         self,
         definition: WorkflowDefinition,
         context: WorkflowContext,
     ) -> queue.Queue[WorkflowResult]:
         with self._lock:
+            if self._closed:
+                raise RuntimeError("The application is closing.")
             if self._running:
                 raise RuntimeError("Another workflow is already running.")
             self._running = True
@@ -77,15 +94,8 @@ class WorkflowExecutor:
             self._progress = ProgressReporter()
             self._progress.report("Starting workflow")
             context = replace(context, cancellation=self._cancellation, progress=self._progress)
-
-        results: queue.Queue[WorkflowResult] = queue.Queue(maxsize=1)
-        worker = threading.Thread(
-            target=self._execute,
-            args=(definition, context, results),
-            name=f"workflow-{definition.workflow_id}",
-            daemon=True,
-        )
-        worker.start()
+            results: queue.Queue[WorkflowResult] = queue.Queue(maxsize=1)
+            self._worker.submit(self._execute, definition, context, results)
         return results
 
     def _execute(
@@ -103,7 +113,7 @@ class WorkflowExecutor:
         )
 
         try:
-            with report_log_context(definition.name):
+            with self._browser.activate(), report_log_context(definition.name):
                 result = definition.runner(context)
             result = WorkflowResult(
                 success=result.success,

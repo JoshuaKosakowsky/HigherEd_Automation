@@ -263,21 +263,20 @@ recipient safeguards are unchanged. See the
 
 Active app administrators have a **Connections** page. TEST is selected by
 default; choose TEST or PROD explicitly and click
-**Connect and sign in**. The dedicated automation browser opens MyMines. Once
+**Connect and sign in**. If the app needs a browser sign-in, it opens
+MyMines in a fresh tab in the shared automation window. Once
 the MyMines dashboard appears, it opens the selected environment's configured
 Experience address, selects **Reporting**, and clicks **LAUNCH REPORTS** on the
-Insights card. If a
-page cannot be recognized, finish the sign-in or navigation in that browser.
-The browser closes after handoff
-or timeout, retains persistent SSO state locally when the identity provider
-allows it, and the GUI then shows
-the actual result. The check runs only `connection_check.sql` (`SELECT 1`), not
-the student sample query, and does not export files.
+Insights card. If a page cannot be recognized, finish the sign-in or
+navigation in that tab. After the handoff or timeout, the app removes its
+request listener and closes the task tabs. The GUI shows the result.
+The check runs only `connection_check.sql` (`SELECT 1`) and exports no files.
 
 The Connections page can optionally save a MyMines username and password in
 Windows Credential Manager or macOS Keychain through the existing native
 `keyring` backend. **Set or update saved login** replaces that local entry;
-**Remove saved login** deletes it. Autofill runs only on `https://my.mines.edu`
+**Remove saved login** deletes it. SFRA Holds uses the same optional saved
+login when MyMines asks for credentials. Autofill runs only on `https://my.mines.edu`
 and only on recognized username and password steps. The person completes Okta
 Verify and any unfamiliar prompts. The password is never added to department
 configuration, browser logs, the repository, or the Insights API session cache.
@@ -315,8 +314,17 @@ they do not repeat configuration. **Check connection** never opens a browser.
 revokes the selected API session, not the MyMines browser session. Status text
 is a timestamped last check, not a guarantee that a session is still valid.
 
-TEST and PROD use the same persistent automation-browser profile, as do the
-repository's Banner and MyMines browser helpers when they use the same channel.
+Connections, SFRA Holds and other desktop Insights sign-ins share one live
+Chrome instance for the lifetime of the desktop app. The first browser
+operation opens it. Leave the **Mines Bursar Automation** tab open between
+jobs. Use the window only for automation. Each job opens its own tab and
+closes tabs created during that job. Closing Chrome manually lets the next
+browser operation start it again. The app never repeats an interrupted
+operation automatically. Exiting the desktop app closes its browser.
+
+Standalone commands run in their own process. Close the desktop automation
+window before using a command that needs the same profile. TEST and PROD
+share the persistent browser profile and retain separate API sessions.
 On Windows Chrome it is stored under
 `%LOCALAPPDATA%\HigherEdAutomation\Playwright\Shared_Chrome`, outside the
 repository and normal OneDrive project folder. It may contain SSO cookies and

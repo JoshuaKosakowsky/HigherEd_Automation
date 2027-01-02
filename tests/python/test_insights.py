@@ -17,10 +17,8 @@ from shared.insights.auth import (
     exchange_sso_jwt,
 )
 from shared.insights.client import InsightsAPIError, InsightsClient
-from shared.insights.browser_auth import (
-    _extract_sso_jwt,
-    _submit_mines_password, _submit_mines_username, capture_sso_jwt,
-)
+from shared.insights.browser_auth import _extract_sso_jwt, capture_sso_jwt
+from mymines.sign_in import submit_password, submit_username
 from mymines.navigation import is_experience_page, is_mines_dashboard
 from mymines.credentials import MyMinesCredential, MyMinesCredentialStore, SERVICE, ENTRY
 from shared.insights.config import (
@@ -98,7 +96,7 @@ class MyMinesBrowserLoginTests(unittest.TestCase):
         credential = MyMinesCredential("synthetic.user", "synthetic-password")
         page = MagicMock()
         page.url = "https://attacker.example/login"
-        self.assertFalse(_submit_mines_username(page, credential))
+        self.assertFalse(submit_username(page, credential))
         page.locator.assert_not_called()
         page.url = "https://my.mines.edu/idp/idx/identify"
         username = page.locator.return_value
@@ -106,7 +104,7 @@ class MyMinesBrowserLoginTests(unittest.TestCase):
         username.is_visible.return_value = True
         next_button = page.get_by_role.return_value
         next_button.count.return_value = 1
-        self.assertTrue(_submit_mines_username(page, credential))
+        self.assertTrue(submit_username(page, credential))
         username.fill.assert_called_once_with("synthetic.user")
         next_button.click.assert_called_once()
 
@@ -114,7 +112,7 @@ class MyMinesBrowserLoginTests(unittest.TestCase):
         credential = MyMinesCredential("synthetic.user", "synthetic-password")
         page = MagicMock()
         page.url = "https://evil.example/idp/idx/challenge"
-        self.assertFalse(_submit_mines_password(page, credential))
+        self.assertFalse(submit_password(page, credential))
         page.locator.assert_not_called()
         page.url = "https://my.mines.edu/idp/idx/challenge"
         password = page.locator.return_value
@@ -123,7 +121,7 @@ class MyMinesBrowserLoginTests(unittest.TestCase):
         verify = page.get_by_role.return_value
         verify.count.return_value = 1
         verify.is_visible.return_value = True
-        self.assertTrue(_submit_mines_password(page, credential, username_confirmed=True))
+        self.assertTrue(submit_password(page, credential, username_confirmed=True))
         password.fill.assert_called_once_with("synthetic-password")
         verify.click.assert_called_once()
 
@@ -137,11 +135,11 @@ class MyMinesBrowserLoginTests(unittest.TestCase):
         page.get_by_role.return_value.is_visible.return_value = True
         account = page.get_by_text.return_value
         account.count.return_value = 0
-        self.assertFalse(_submit_mines_password(page, credential))
+        self.assertFalse(submit_password(page, credential))
         page.locator.return_value.fill.assert_not_called()
         account.count.return_value = 1
         account.is_visible.return_value = True
-        self.assertTrue(_submit_mines_password(page, credential))
+        self.assertTrue(submit_password(page, credential))
         page.get_by_text.assert_called_with("synthetic.user", exact=True)
 
     def test_dashboard_and_experience_require_exact_origins(self) -> None:

@@ -6,8 +6,10 @@ from time import monotonic
 from urllib.parse import parse_qs, urlsplit
 
 from mymines.credentials import MyMinesCredential, MyMinesCredentialStore
-from mymines.navigation import is_experience_page, is_mines_dashboard, is_mines_page
+from mymines.navigation import is_experience_page, is_mines_dashboard
+from mymines.sign_in import MyMinesSignIn
 from shared.browser_profile import get_automation_browser_profile
+from shared.browser_session import browser_tabs
 from shared.insights.auth import exchange_sso_jwt
 from shared.insights.config import InsightsSettings
 
@@ -69,12 +71,10 @@ def capture_sso_jwt(
         )
 
     captured: list[str] = []
-    profile.profile_dir.mkdir(parents=True, exist_ok=True)
 
     try:
         from playwright.sync_api import Error as PlaywrightError
         from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
-        from playwright.sync_api import sync_playwright
     except ImportError:
         raise InsightsBrowserAuthenticationError(
             "Playwright is not installed in the active Python environment. "
@@ -83,23 +83,20 @@ def capture_sso_jwt(
 
     stage = "opening Chrome/Edge"
     try:
-        with sync_playwright() as playwright:
-            context = playwright.chromium.launch_persistent_context(
-                user_data_dir=str(profile.profile_dir),
-                channel=profile.channel,
-                headless=False,
-                args=["--window-position=40,40", "--window-size=1200,850"],
-                env={k: v for k, v in os.environ.items()
-                     if k not in {"DEBUG", "PWDEBUG", "SSLKEYLOGFILE"}},
-                accept_downloads=False,
-                service_workers="block",
-            )
+        with browser_tabs(profile) as tabs:
+            context, page = tabs.context, tabs.page
 
             def capture_request(request) -> None:
                 # Request events include redirect hops that route handlers miss.
                 # Inspect a POST body only after its destination is verified.
                 if not _is_sso_destination(request.url, base_url):
                     return
+                if tabs.previous:
+                    try:
+                        if request.frame.page in tabs.previous:
+                            return
+                    except PlaywrightError:
+                        return
                 token = _extract_sso_jwt(
                     request.url, base_url,
                     request.post_data if request.method == "POST" else None,
@@ -109,15 +106,13 @@ def capture_sso_jwt(
                     captured.append(token)
                     print("SSO handoff captured in memory.", flush=True)
 
-            context.on("request", capture_request)
-            page = context.new_page()
             page.bring_to_front()
             deadline = monotonic() + timeout_seconds
-            submitted_username = False
-            submitted_password = False
+            sign_in = MyMinesSignIn(page, saved_login)
             opened_experience = False
             opened_reporting = False
             launched_insights = False
+            context.on("request", capture_request)
             try:
                 stage = "loading the configured sign-in starting page"
                 print("Opening the configured sign-in page. Complete any "
@@ -142,9 +137,10 @@ def capture_sso_jwt(
                               "normal school SSO entry point. Waiting for sign-in...",
                               flush=True)
                 while not captured and monotonic() < deadline:
-                    if not context.pages:
+                    active_tabs = tabs.pages
+                    if not active_tabs:
                         break
-                    for active_page in context.pages:
+                    for active_page in active_tabs:
                         if captured:
                             break
                         if (
@@ -164,27 +160,8 @@ def capture_sso_jwt(
                                 print("MyMines sign-in complete. Opening the selected Experience environment.", flush=True)
                         if captured:
                             break
-                        elif (
-                            saved_login is not None and not opened_experience
-                            and not submitted_username
-                        ):
-                            try:
-                                submitted_username = _submit_mines_username(active_page, saved_login)
-                            except PlaywrightError:
-                                saved_login = None
-                                print("Finish MyMines sign-in manually in the browser.", flush=True)
-                        if (
-                            saved_login is not None and not submitted_password
-                            and not opened_experience
-                        ):
-                            try:
-                                submitted_password = _submit_mines_password(
-                                    active_page, saved_login,
-                                    username_confirmed=submitted_username,
-                                )
-                            except PlaywrightError:
-                                saved_login = None
-                                print("Finish MyMines sign-in manually in the browser.", flush=True)
+                        if not opened_experience and active_page is page:
+                            sign_in.advance()
                         if (
                             opened_experience and not opened_reporting
                             and is_experience_page(active_page, experience_url)
@@ -217,7 +194,7 @@ def capture_sso_jwt(
                     except PlaywrightTimeoutError:
                         pass
             finally:
-                context.close()
+                context.remove_listener("request", capture_request)
     except PlaywrightError:
         if not captured:
             raise InsightsBrowserAuthenticationError(
@@ -232,42 +209,6 @@ def capture_sso_jwt(
         )
 
     return captured[0]
-
-
-def _submit_mines_username(page, credential: MyMinesCredential) -> bool:
-    if not is_mines_page(page):
-        return False
-    identifier = page.locator('input[name="identifier"]')
-    next_button = page.get_by_role("button", name="Next", exact=True)
-    if identifier.count() != 1 or next_button.count() != 1 or not identifier.is_visible():
-        return False
-    identifier.fill(credential.username)
-    next_button.click(timeout=10_000)
-    return True
-
-
-def _submit_mines_password(
-    page, credential: MyMinesCredential, *, username_confirmed: bool = False,
-) -> bool:
-    if not is_mines_page(page):
-        return False
-    password = page.locator('input[type="password"]')
-    verify = page.get_by_role("button", name="Verify", exact=True)
-    prompt = page.get_by_role("heading", name="Verify with your password", exact=True)
-    if (
-        password.count() != 1 or verify.count() != 1 or prompt.count() != 1
-        or not password.is_visible() or not prompt.is_visible()
-    ):
-        return False
-    if not username_confirmed:
-        # Okta may remember the username and resume directly at the password
-        # step. Only fill in that case when the displayed account matches.
-        account = page.get_by_text(credential.username, exact=True)
-        if account.count() != 1 or not account.is_visible():
-            return False
-    password.fill(credential.password)
-    verify.click(timeout=10_000)
-    return True
 
 
 def _extract_sso_jwt(

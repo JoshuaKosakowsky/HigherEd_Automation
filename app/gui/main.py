@@ -395,6 +395,7 @@ class AutomationApplication(QMainWindow):
                 QMessageBox.warning(self, "Task is running", "Keep this window open until the current task finishes.")
             event.ignore()
             return
+        self.executor.close()
         self.logger.info("Application closed")
         event.accept()
 

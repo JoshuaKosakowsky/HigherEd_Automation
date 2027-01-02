@@ -11,7 +11,10 @@ if TYPE_CHECKING:
 def is_mines_page(page: Page) -> bool:
     try:
         url = urlsplit(page.url)
-        return url.scheme == "https" and url.hostname == "my.mines.edu"
+        return (
+            url.scheme == "https" and url.hostname == "my.mines.edu"
+            and url.port in (None, 443) and url.username is None and url.password is None
+        )
     except ValueError:
         return False
 

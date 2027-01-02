@@ -293,8 +293,8 @@ class ConnectionsPage(QScrollArea):
             self.instructions.setToolTip("")
         else:
             self.instructions.setText(
-                f"Connect opens MyMines and launches {environment} Insights. "
-                "Complete MFA in the browser if prompted."
+                f"Connect uses the shared automation window for {environment} Insights sign-in. "
+                "Complete MFA if prompted. Keep the Mines Bursar Automation tab open between jobs."
             )
             self.instructions.setToolTip(
                 f"If automatic navigation stops, open {profile.experience_url} "

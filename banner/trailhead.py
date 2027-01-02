@@ -10,12 +10,15 @@ from playwright.sync_api import Frame, Locator, Page
 
 from banner.config import BANNER_ADMIN_TEST_URL
 from mymines.navigation import is_experience_page, is_mines_dashboard, is_portal_location
+from mymines.sign_in import MyMinesSignIn
 from shared.insights.config import InsightsDepartmentProfile, load_department_profiles
 from shared.workflow_errors import WorkflowUserError
 
 
-def _test_profile() -> InsightsDepartmentProfile:
-    profile = load_department_profiles()["TEST"]
+def _test_profile(
+    profiles: dict[str, InsightsDepartmentProfile | None] | None = None,
+) -> InsightsDepartmentProfile:
+    profile = (load_department_profiles() if profiles is None else profiles)["TEST"]
     if (
         profile is None or profile.settings.environment != "TEST"
         or urlsplit(profile.experience_url).hostname != "experience-test.elluciancloud.com"
@@ -26,18 +29,36 @@ def _test_profile() -> InsightsDepartmentProfile:
 
 
 def open_test_home(page: Page) -> None:
-    """Allow interactive MyMines MFA in the shared Chrome profile."""
-    profile = _test_profile()
-    page.goto(profile.settings.sso_start_url, wait_until="domcontentloaded", timeout=60_000)
+    """Wait for interactive sign-in and a rendered TEST portal in the launch tab."""
+    profiles = load_department_profiles()
+    profile = _test_profile(profiles)
+    production = profiles["PROD"]
     deadline = monotonic() + 300
-    while monotonic() < deadline:
+    page.goto(profile.settings.sso_start_url, wait_until="commit", timeout=60_000)
+    opened_experience = False
+    sign_in = None
+    while (remaining := deadline - monotonic()) > 0:
+        # The first document can be an SSO handoff, even at the TEST URL.
+        # Never restart the handoff if MFA briefly returns to My Apps.
         if is_experience_page(page, profile.experience_url):
-            return
-        if is_mines_dashboard(page):
-            page.goto(profile.experience_url, wait_until="domcontentloaded", timeout=60_000)
-            return
+            if page.get_by_role("link", name="Trailhead Test home", exact=True).is_visible():
+                return
+        elif production is not None and is_experience_page(page, production.experience_url):
+            raise WorkflowUserError("Sign-in opened Trailhead PROD. Stopped before opening Banner.")
+        elif not opened_experience and is_mines_dashboard(page):
+            opened_experience = True
+            page.goto(profile.experience_url, wait_until="commit", timeout=min(60_000, remaining * 1000))
+            continue
+        elif not opened_experience:
+            if sign_in is None:
+                sign_in = MyMinesSignIn.for_prompt(page)
+            if sign_in is not None:
+                sign_in.advance()
         page.wait_for_timeout(300)
-    raise WorkflowUserError("MyMines sign-in did not finish within five minutes.")
+    raise WorkflowUserError(
+        "Trailhead TEST Home did not appear within five minutes. Complete MyMines sign-in and MFA "
+        "in the automation window. No Banner form was opened."
+    )
 
 
 def verify_test_page(page: Page) -> None:

@@ -63,8 +63,14 @@ and the imported population against the exact exported IDs.
 
 Administrators open **Workflows → Assistant Bursar → SFRA Holds**.
 The card runs the [combined Python workflow](../../../workflows/sfra/review_test.py)
-in TEST from the desktop app. Finish any other automation using the shared
-Chrome profile first. Complete MyMines sign-in or MFA in Chrome if prompted.
+in TEST from the desktop app. Connections and SFRA share the app's Chrome
+window and use separate tabs. Keep the **Mines Bursar Automation** tab open.
+The app can use the MyMines login saved in **Connections** on this computer.
+Complete MFA or any remaining sign-in prompts in the SFRA tab.
+Allow up to five minutes for the redirects to finish. The
+automation checks both the configured TEST address and the visible
+**Trailhead Test home** link before opening Banner. If sign-in times out
+or opens Trailhead PROD, the run stops before the first Banner lookup.
 
 | TEST action | What the automation does |
 | --- | --- |
@@ -83,10 +89,10 @@ Chrome profile first. Complete MyMines sign-in or MFA in Chrome if prompted.
    even during review.** It can replace the verified extract, run GJRPSIM
    and publish changed settings.
 3. **Prepare TEST review** leaves the schedule open in Chrome. Inspect it,
-   then close the automation window without submitting to return to the app.
+   then close just the schedule tab without submitting to return to the app.
    **Schedule my TEST account** submits once and checks execution in Workflow
    Runs. This can take several minutes. A verified request awaiting signature
-   is a successful test. The app closes its automation window, returns the
+   is a successful test. The app closes the workflow tabs, returns the
    counts and resets the action to review without waiting for anyone to sign.
 4. Check the result for exclusions. The restricted folder contains any
    exclusion CSV with IDs and reasons. An active AB hold on the operator

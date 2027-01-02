@@ -32,6 +32,7 @@ class Review:
     upload: Path | None = field(repr=False)
     prepared: int
     runs: RunCounts | None = None
+    review_page: Page | None = field(default=None, repr=False, compare=False)
 
 
 def _log_exclusions(directory: Path, excluded: tuple[str, ...]) -> Path | None:
@@ -166,7 +167,8 @@ def run(
     return_to_test_home(page)
     schedule_test.prepare_review(page, operator=operator)
     print(f"Prepared {final.count:,} in TEST. Submitted 0 workflow requests.", flush=True)
-    return Review(len(rows), excluded, log, path, final.count)
+    # The final GLAEXTR lookup can move the preview into a different tab.
+    return Review(len(rows), excluded, log, path, final.count, review_page=page)
 
 
 def _review(page: Page, **options) -> None:
