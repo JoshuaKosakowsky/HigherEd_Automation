@@ -5,16 +5,17 @@ from __future__ import annotations
 import argparse
 import os
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass, field
 from time import monotonic
 
 from playwright.sync_api import Error as PlaywrightError
-from playwright.sync_api import Frame, Locator, Page, sync_playwright
+from playwright.sync_api import BrowserContext, Frame, Locator, Page, sync_playwright
 from playwright.sync_api import TimeoutError as PlaywrightTimeout
 
 from banner.browser import launch_banner_context
-from banner.trailhead import open_test_form, open_test_home, verify_test_form
+from banner.trailhead import open_test_form, open_test_home, verify_test_form, verify_test_page
 from shared.insights.config import InsightsConfigurationError
 from shared.workflow_errors import WorkflowUserError
 
@@ -206,22 +207,51 @@ def inspect_population(page: Page) -> int:
     return lookup_population(page).count
 
 
-def run_test_session(action: Callable[[Page], int | None], description: str) -> int:
-    """Use the shared visible profile and leave the result open for inspection."""
+@contextmanager
+def _test_browser() -> Iterator[BrowserContext]:
     if any(os.environ.get(key) for key in ("DEBUG", "PWDEBUG", "SSLKEYLOGFILE")):
-        print("Disable DEBUG, PWDEBUG and SSLKEYLOGFILE before opening Chrome.")
-        return 1
-    try:
-        with sync_playwright() as playwright:
-            context = launch_banner_context(playwright, accept_downloads=False)
+        raise WorkflowUserError("Disable DEBUG, PWDEBUG and SSLKEYLOGFILE before opening Chrome.")
+    with sync_playwright() as playwright:
+        context = launch_banner_context(playwright, accept_downloads=False)
+        try:
             context.set_default_timeout(10_000)
-            page = context.pages[0] if context.pages else context.new_page()
-            page.bring_to_front()
+            yield context
+        finally:
+            # Chrome may already have closed during review. A cleanup error
+            # must not turn a confirmed schedule into an apparent failure.
+            with suppress(PlaywrightError):
+                context.close()
+
+
+def _test_home(context: BrowserContext) -> Page:
+    page = context.pages[0] if context.pages else context.new_page()
+    page.bring_to_front()
+    open_test_home(page)
+    verify_test_page(page)
+    return page
+
+
+@contextmanager
+def test_session() -> Iterator[Page]:
+    """Yield a verified Trailhead TEST page and release the profile on exit."""
+    with _test_browser() as context:
+        yield _test_home(context)
+
+
+def wait_for_close(page: Page) -> None:
+    """Keep the entire review open even if Trailhead moved it to a new tab."""
+    if page.context.pages:
+        page.context.wait_for_event("close", timeout=0)
+
+
+def run_test_session(action: Callable[[Page], int | None], description: str) -> int:
+    """Use the shared visible profile and leave the result open for CLI inspection."""
+    try:
+        with _test_browser() as context:
             print(f"{description} Complete MyMines sign-in and MFA in Chrome if prompted.", flush=True)
             status = 1
             try:
-                open_test_home(page)
-                total = action(page)
+                total = action(_test_home(context))
                 if total is not None:
                     print(f"GLAEXTR (SaaSTest) — {SELECTION}: {total:,} records.", flush=True)
                 status = 0
@@ -232,8 +262,11 @@ def run_test_session(action: Callable[[Page], int | None], description: str) -> 
                 print("Stopped. Could not verify the expected TEST page or control.", flush=True)
             if context.pages:
                 print("Close the automation Chrome window after inspection.", flush=True)
-                context.wait_for_event("close", timeout=0)
+                wait_for_close(context.pages[0])
             return status
+    except WorkflowUserError as error:
+        print(error)
+        return 1
     except KeyboardInterrupt:
         print("TEST session interrupted.")
         return 130

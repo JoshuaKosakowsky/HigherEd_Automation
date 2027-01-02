@@ -116,7 +116,10 @@ class TestReview(unittest.TestCase):
         ], columns=["id", "last_name", "active_ab"])
         empty, after = self.population(), self.population("TEST_C", "TEST_A")
         self.lookup.side_effect = [empty, empty, empty, after, after]
-        result = self.prepare(**QUERY)
+        progress = []
+        result = self.prepare(**QUERY, report=progress.append)
+        self.assertIn("TEST Insights", progress[0])
+        self.assertIn("for review", progress[-1])
         self.query.assert_called_once_with(**QUERY)
         self.holds.assert_not_called()
         self.clear.assert_not_called()
@@ -129,7 +132,7 @@ class TestReview(unittest.TestCase):
         if os.name == "posix":
             self.assertEqual(result.exclusion_log.stat().st_mode & 0o077, 0)
         for private in ("TEST_A", "TEST_B", "TEST_C", "Excluded", str(self.directory)):
-            self.assertNotIn(private, self.output.getvalue() + repr(result))
+            self.assertNotIn(private, self.output.getvalue() + repr(result) + repr(progress))
         self.schedule.assert_called_once_with(self.page, operator=OPERATOR)
 
     def test_empty_query_leaves_existing_extract_and_workflow_alone(self):
@@ -221,7 +224,11 @@ class TestReview(unittest.TestCase):
     def test_fresh_self_test_imports_once_and_reports_pending_without_claiming_acceptance(self):
         owner, empty = self.population(SELF), self.population()
         self.lookup.side_effect = [owner, owner, empty, empty, owner]
-        result = self.prepare(operator_only=True, submit_self_test=True)
+        progress = []
+        result = self.prepare(operator_only=True, submit_self_test=True, report=progress.append)
+        self.assertIn("SOAHOLD", progress[0])
+        self.assertIn("GJRPSIM", " ".join(progress))
+        self.assertIn("verifying execution", progress[-1])
         self.history.assert_called_once_with(self.page, operator=OPERATOR, completed_slot=None)
         self.clear.assert_called_once_with(owner, 1)
         self.submit_job.assert_called_once()
@@ -231,7 +238,7 @@ class TestReview(unittest.TestCase):
         self.expected_submissions = 1
         self.assertEqual(result.runs, review.RunCounts(1, 0))
         self.assertIn("1 awaiting signature, 0 accepted", self.output.getvalue())
-        self.assertNotIn(SELF, self.output.getvalue() + repr(result))
+        self.assertNotIn(SELF, self.output.getvalue() + repr(result) + repr(progress))
 
     def test_prepared_csv_command_skips_import_and_passes_verified_prior_run(self):
         source = write_gjrpsim_csv(pd.DataFrame([{"id": SELF, "last_name": ""}]), self.directory, "TEST")

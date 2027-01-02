@@ -16,7 +16,7 @@ from data_processing.population_testing.config import (
 
 from app.gui.models import (
     ANNUAL_1098T, FEE_ASSESSMENT, ParameterDefinition, ParameterKind, WorkflowContext, WorkflowDefinition,
-    WorkflowMode, WorkflowResult, WorkflowRunner,
+    SfraAction, WorkflowMode, WorkflowResult, WorkflowRunner,
 )
 from shared.banner.term import get_banner_term
 from shared.mines_paths import (
@@ -159,6 +159,35 @@ TESTING_TYPE = ParameterDefinition(
 
 
 WORKFLOWS: tuple[WorkflowDefinition, ...] = (
+    WorkflowDefinition(
+        workflow_id="sfra", name="SFRA Holds",
+        description="Prepare the Student Financial Responsibility Agreement in Banner and Trailhead TEST. "
+                    "Only the signed-in operator can receive a scheduled request.",
+        category="Accounts Receivable", primary_role="Assistant Bursar",
+        runner=_defer_runner("sfra", "run_sfra"), administrator_only=True,
+        supported_modes=(WorkflowMode.TEST,),
+        parameters=(
+            ParameterDefinition("action", "TEST action", ParameterKind.CHOICE,
+                choices=tuple(action.value for action in SfraAction), default=SfraAction.REVIEW.value),
+            ParameterDefinition("directory", "Restricted output folder", ParameterKind.DIRECTORY,
+                help_text="Choose an approved folder for the timestamped CSV and any exclusions."),
+            ParameterDefinition("last_add_date", "Last day to add classes (inclusive)", ParameterKind.DATE,
+                help_text="Both TEST expiration fields use the same number of days, including today."),
+            ParameterDefinition("prepared_csv", "Reviewed operator CSV", ParameterKind.INPUT_FILE,
+                file_types=(("TEST population", "GJRPSIM_TEST_*.csv"),),
+                help_text="Choose the original TEST file containing only your account."),
+            ParameterDefinition("after_completed", "Earlier schedule today (optional)", ParameterKind.TEXT,
+                required=False, help_text="Leave blank for the first run. After one accepted self-test today, "
+                "enter its scheduled Mountain time with offset, for example 2099-01-01T13:15:00-07:00."),
+            ParameterDefinition("terms", "Banner terms", ParameterKind.TEXT,
+                help_text="Connect to TEST Insights first. Separate six-digit codes with commas."),
+            ParameterDefinition("hold_cutoff", "AB hold cutoff date (inclusive)", ParameterKind.DATE,
+                help_text="Keep the original cutoff for repeat runs in the same cycle."),
+            ParameterDefinition("previous_csv", "Previous TEST population CSV (if populated)", ParameterKind.INPUT_FILE,
+                required=False, file_types=(("TEST population", "GJRPSIM_TEST_*.csv"),),
+                help_text="If GLAEXTR has members, choose the original file matching that extract."),
+        ),
+    ),
     WorkflowDefinition(
         workflow_id="write_off_activity", name="Write-Off Activity Review",
         description="Look up the latest TSAAREV Transaction Date across all charges and payments for each uploaded CWID. Review eligibility separately.",

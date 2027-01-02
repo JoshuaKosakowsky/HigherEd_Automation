@@ -14,9 +14,10 @@ from PySide6.QtWidgets import (
     QRadioButton, QScrollArea, QSpinBox, QVBoxLayout, QWidget,
 )
 
+from app.gui.date_picker import DatePicker
 from app.gui.models import (
     MANUAL_SOURCE, SQL_SOURCE, STANDALONE_REFUND_SOURCE, ParameterDefinition, ParameterKind,
-    WorkflowContext, WorkflowDefinition, WorkflowMode,
+    SfraAction, WorkflowContext, WorkflowDefinition, WorkflowMode,
 )
 from app.gui.parameter_defaults import ParameterDefaults
 from app.gui.progress import WorkflowProgressWidget
@@ -27,6 +28,7 @@ from app.gui.services.system import open_path
 from app.gui.theme import button, card, label
 from app.gui.workflow_registry import POPULATION_INPUTS, TESTING_TYPE
 from shared.mines_paths import MinesPathError
+from shared.workflow_errors import WorkflowUserError
 
 
 class ChoiceInput(QWidget):
@@ -97,6 +99,7 @@ class WorkflowDetailPage(QScrollArea):
             form_layout.addWidget(manage, 0, Qt.AlignmentFlag.AlignLeft)
         input_groups = {}
         self._testing_forms = {}
+        self._sfra_widgets = {}
         self._active_parameters = definition.parameters
         for parameter, parameter_layout, controls in self._form_fields(form_layout):
             if parameter.default_factory is not None:
@@ -150,7 +153,8 @@ class WorkflowDetailPage(QScrollArea):
             else:
                 parameter_layout.addWidget(field_label)
             if parameter.kind in (
-                ParameterKind.INPUT_FILE, ParameterKind.MULTI_INPUT_FILE, ParameterKind.OUTPUT_FILE
+                ParameterKind.INPUT_FILE, ParameterKind.MULTI_INPUT_FILE, ParameterKind.OUTPUT_FILE,
+                ParameterKind.DIRECTORY,
             ):
                 control = FileInput(parameter)
                 field_label.setBuddy(control.editor)
@@ -165,6 +169,9 @@ class WorkflowDetailPage(QScrollArea):
                 control.setValue(int(parameter.default))
                 control.setKeyboardTracking(False)
                 field_label.setBuddy(control)
+            elif parameter.kind == ParameterKind.DATE and not parameter.default:
+                control = DatePicker(parameter.label)
+                field_label.setBuddy(control.button)
             elif parameter.kind == ParameterKind.DATE:
                 control = QDateEdit(QDate.fromString(str(parameter.default), "yyyy-MM-dd"))
                 control.setCalendarPopup(True)
@@ -189,9 +196,14 @@ class WorkflowDetailPage(QScrollArea):
                 help_label = label(parameter.help_text, "muted")
                 parameter_layout.addWidget(help_label)
                 parameter_widgets.append(help_label)
+            if definition.workflow_id == "sfra":
+                self._sfra_widgets[parameter.key] = parameter_widgets
+                if parameter.key == "action":
+                    self.sfra_notice = label("", "status")
+                    parameter_layout.addWidget(self.sfra_notice)
             if self._is_sql_source_parameter(parameter.key):
                 self.sql_banner_widgets.extend(parameter_widgets)
-            else:
+            elif not self._sfra_widgets:
                 parameter_layout.addSpacing(8)
             if self._is_manual_source_parameter(parameter.key):
                 self.manual_banner_widgets.extend(parameter_widgets)
@@ -232,7 +244,7 @@ class WorkflowDetailPage(QScrollArea):
         if definition.default_mode:
             self.mode.setCurrentIndex(self.mode.findData(definition.default_mode.value))
         self.mode.setAccessibleName("Execution mode")
-        if definition.supported_modes:
+        if definition.supported_modes and not self._sfra_widgets:
             form_layout.addWidget(label("Execution mode", "field"))
             form_layout.addWidget(self.mode)
         self.production_warning = label(definition.production_warning, "warning")
@@ -247,7 +259,8 @@ class WorkflowDetailPage(QScrollArea):
         self.error.hide()
         layout.addWidget(self.error)
         actions = QHBoxLayout()
-        self.run_button = button("Review & run  →", self._run, "primary")
+        review_text = "Review TEST action  →" if self._sfra_widgets else "Review & run  →"
+        self.run_button = button(review_text, self._run, "primary")
         actions.addWidget(self.run_button)
         self.cancel_button = button("Cancel run", self._cancel)
         self.cancel_button.hide()
@@ -275,6 +288,31 @@ class WorkflowDetailPage(QScrollArea):
             selector = self.inputs["testing_type"]
             selector.options.buttonToggled.connect(self._select_testing_type)
             self._select_testing_type(selector.options.checkedButton(), True)
+        if self._sfra_widgets:
+            selector = self.inputs["action"]
+            selector.options.buttonToggled.connect(self._select_sfra_action)
+            self._select_sfra_action(selector.options.checkedButton(), True)
+
+    def _select_sfra_action(self, option: QRadioButton, checked: bool) -> None:
+        if not checked:
+            return
+        action = SfraAction(option.text())
+        self._active_parameters = tuple(
+            field for field in self.definition.parameters if field.key in action.fields
+        )
+        for key, widgets in self._sfra_widgets.items():
+            for widget in widgets:
+                widget.setVisible(key in action.fields)
+        if action == SfraAction.RESUME:
+            notice = "Verify the existing TEST population and published settings. Skip import and publication."
+        else:
+            notice = "Replace the verified TEST population, run GJRPSIM and publish any changed workflow settings."
+        if action.schedules:
+            notice += " Schedule one request for your account and verify execution without waiting for a signature."
+        else:
+            notice += " Stop at the schedule preview in Chrome without submitting."
+        self.sfra_notice.setText(notice)
+        self.error.hide()
 
     def _form_fields(
         self, form_layout: QVBoxLayout,
@@ -386,6 +424,10 @@ class WorkflowDetailPage(QScrollArea):
             parsed["refund_source" if self.refund_source is not None else "banner_source"] = source
             return parsed
         parsed = parse_parameters(definitions, values)
+        if self._sfra_widgets:
+            from app.gui.services.sfra import review_days
+
+            self.sfra_days = review_days(parsed)
         if self._testing_forms and parsed["sample_percent"] is None and parsed["students_per_environment"] is None:
             raise ValueError("Enter a sample percentage or a student count per employee, or both.")
         if self.textbook_step is not None:
@@ -426,12 +468,15 @@ class WorkflowDetailPage(QScrollArea):
         layout = QVBoxLayout(dialog)
         layout.addWidget(label("Ready to run?", "title"))
         layout.addWidget(label(self.definition.name, "section"))
-        layout.addWidget(label(self.definition.description, "muted"))
+        layout.addWidget(label(self.sfra_notice.text() if self._sfra_widgets else self.definition.description, "muted"))
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
         summary = QWidget()
         form = QFormLayout(summary)
         form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapAllRows)
+        if self._sfra_widgets:
+            duration = f"{self.sfra_days} day" + ("s" if self.sfra_days != 1 else "")
+            form.addRow(label("Workflow and agreement expiration", "field", wrap=False), label(duration))
         if self.definition.workflow_id == "csmf_loans":
             from data_processing.csmf_loans.balances import balance_summary
 
@@ -442,13 +487,13 @@ class WorkflowDetailPage(QScrollArea):
         if self.textbook_step is not None:
             form.addRow(label("Workflow step", "field"), label(self.textbook_step.currentText()))
         for parameter in self._active_parameters:
-            if parameter.key not in context.parameters or (
-                self._testing_forms and context.parameters[parameter.key] is None
-            ):
+            if parameter.key not in context.parameters:
                 continue
             value = context.parameters[parameter.key]
+            if (self._testing_forms and value is None) or (self._sfra_widgets and not value):
+                continue
             text = "\n".join(str(item) for item in value) if isinstance(value, tuple) else str(value)
-            form.addRow(label(parameter.label, "field"), label(text))
+            form.addRow(label(parameter.label, "field", wrap=not self._sfra_widgets), label(text))
         scroll.setWidget(summary)
         layout.addWidget(scroll)
         if context.mode == WorkflowMode.PRODUCTION:
@@ -456,10 +501,11 @@ class WorkflowDetailPage(QScrollArea):
         elif context.mode is not None:
             layout.addWidget(label("TEST MODE", "eyebrow"))
         controls = QDialogButtonBox(QDialogButtonBox.StandardButton.Cancel)
-        run = controls.addButton(
-            "Run in production" if context.mode == WorkflowMode.PRODUCTION else "Run workflow",
-            QDialogButtonBox.ButtonRole.AcceptRole,
-        )
+        run_text = "Run in production" if context.mode == WorkflowMode.PRODUCTION else "Run workflow"
+        if self._sfra_widgets:
+            run_text = ("Schedule my TEST account" if SfraAction(context.parameters["action"]).schedules
+                        else "Prepare TEST review")
+        run = controls.addButton(run_text, QDialogButtonBox.ButtonRole.AcceptRole)
         run.setObjectName("primary")
         run.setAutoDefault(False)
         controls.button(QDialogButtonBox.StandardButton.Cancel).setDefault(True)
@@ -480,7 +526,7 @@ class WorkflowDetailPage(QScrollArea):
 
                 parameters["_opening_balances"] = prepare_opening_balances(
                     parameters["fiscal_year"], parameters.get("trial_balance_file"))
-        except (ValueError, OSError, MinesPathError) as error:
+        except (ValueError, OSError, MinesPathError, WorkflowUserError) as error:
             self.error.setText(str(error))
             self.error.show()
             self.ensureWidgetVisible(self.error)
@@ -548,6 +594,11 @@ class WorkflowDetailPage(QScrollArea):
             return
         self.result_queue = None
         self.timer.stop()
+        if self._sfra_widgets and SfraAction(self.inputs["action"].text()).schedules:
+            # Each submission, including any same-day repeat, needs a fresh choice.
+            self.inputs["after_completed"].clear()
+            self.inputs["prepared_csv"].setText("")
+            self.inputs["action"].options.buttons()[0].setChecked(True)
         self.progress.finish(success=result.success, cancelled=result.cancelled)
         self.cancel_button.hide()
         self.form.setEnabled(True)

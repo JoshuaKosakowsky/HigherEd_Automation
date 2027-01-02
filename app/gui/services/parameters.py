@@ -57,13 +57,18 @@ def parse_parameters(
             if raw_value not in parameter.choices:
                 raise ValueError(f"Choose an available option for {parameter.label}.")
             parsed[parameter.key] = raw_value
-        elif parameter.kind in {ParameterKind.INPUT_FILE, ParameterKind.OUTPUT_FILE}:
+        elif parameter.kind in {ParameterKind.INPUT_FILE, ParameterKind.OUTPUT_FILE, ParameterKind.DIRECTORY}:
             if not raw_value and not parameter.required:
                 parsed[parameter.key] = None
                 continue
-            path = Path(raw_value.strip('"')).expanduser()
+            try:
+                path = Path(raw_value.strip('"')).expanduser()
+            except RuntimeError:
+                raise ValueError(f"{parameter.label} has an unknown home folder.") from None
             if parameter.kind == ParameterKind.INPUT_FILE and not path.is_file():
                 raise ValueError(f"{parameter.label} was not found.")
+            if parameter.kind == ParameterKind.DIRECTORY and (not path.is_absolute() or not path.is_dir()):
+                raise ValueError(f"Choose an existing folder or enter its full path for {parameter.label}.")
             parsed[parameter.key] = path
         elif parameter.kind == ParameterKind.INTEGER:
             try:

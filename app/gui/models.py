@@ -25,6 +25,30 @@ class WorkflowMode(str, Enum):
     PRODUCTION = "PROD"
 
 
+class SfraAction(str, Enum):
+    """The selected TEST action determines both the visible fields and the permitted inputs."""
+
+    REVIEW = "Prepare my account for review"
+    SCHEDULE = "Prepare, schedule and verify my account"
+    RESUME = "Schedule and verify my reviewed CSV"
+    INSIGHTS = "Prepare a TEST Insights population for review"
+
+    @property
+    def schedules(self) -> bool:
+        return self in (self.SCHEDULE, self.RESUME)
+
+    @property
+    def fields(self) -> tuple[str, ...]:
+        common = ("action", "directory", "last_add_date")
+        if self == self.INSIGHTS:
+            return (*common, "terms", "hold_cutoff", "previous_csv")
+        if self == self.RESUME:
+            return (*common, "prepared_csv", "after_completed")
+        if self == self.SCHEDULE:
+            return (*common, "after_completed")
+        return common
+
+
 class ParameterKind(str, Enum):
     """Input controls supported by the generic workflow detail page."""
 
@@ -34,6 +58,7 @@ class ParameterKind(str, Enum):
     INPUT_FILE = "input_file"
     MULTI_INPUT_FILE = "multi_input_file"
     OUTPUT_FILE = "output_file"
+    DIRECTORY = "directory"
     PERCENT = "percent"
     NAME_LIST = "name_list"
     CHOICE = "choice"

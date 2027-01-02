@@ -87,6 +87,8 @@ class TrailheadTests(unittest.TestCase):
         with patch.dict("os.environ", {"PWDEBUG": "1"}), patch("sys.argv", ["preview"]), \
                 patch.object(preview, "sync_playwright") as start, redirect_stdout(StringIO()):
             self.assertEqual(preview.main(), 1)
+            with self.assertRaisesRegex(WorkflowUserError, "PWDEBUG"), preview.test_session():
+                self.fail("Debug logging must stop before launching Chrome.")
             start.assert_not_called()
 
     def test_browser_error_details_are_private_and_window_stays_open(self):
@@ -98,10 +100,57 @@ class TrailheadTests(unittest.TestCase):
             patch.object(preview, "open_test_home", side_effect=PlaywrightError("private-url")),
             redirect_stdout(StringIO()) as output,
         ):
+            launch.return_value.pages = [MagicMock(context=launch.return_value)]
             self.assertEqual(preview.main(), 1)
             self.assertFalse(launch.call_args.kwargs["accept_downloads"])
             launch.return_value.wait_for_event.assert_called_once_with("close", timeout=0)
             self.assertNotIn("private-url", output.getvalue())
+
+
+class TestSessionTests(unittest.TestCase):
+    def setUp(self):
+        self.enterContext(patch.dict("os.environ", {"DEBUG": "", "PWDEBUG": "", "SSLKEYLOGFILE": ""}))
+        driver = self.enterContext(patch.object(preview, "sync_playwright"))
+        self.playwright = driver.return_value.__enter__.return_value
+        self.launch = self.enterContext(patch.object(preview, "launch_banner_context"))
+        self.home = self.enterContext(patch.object(preview, "open_test_home"))
+        self.browser = self.launch.return_value
+        self.page = MagicMock(context=self.browser, url=load_department_profiles()["TEST"].experience_url)
+        self.browser.pages = [self.page]
+
+    def test_worker_reuses_profile_and_closes_without_waiting_after_a_run(self):
+        with preview.test_session() as page:
+            self.assertIs(page, self.page)
+            self.launch.assert_called_once_with(self.playwright, accept_downloads=False)
+            self.browser.set_default_timeout.assert_called_once_with(10_000)
+            self.browser.new_page.assert_not_called()
+            page.bring_to_front.assert_called_once()
+            self.home.assert_called_once_with(page)
+            self.browser.close.assert_not_called()
+        self.browser.wait_for_event.assert_not_called()
+        self.browser.close.assert_called_once_with()
+
+    def test_unverified_redirect_never_reaches_the_workflow(self):
+        self.page.url = load_department_profiles()["PROD"].experience_url
+        with self.assertRaisesRegex(WorkflowUserError, "outside Trailhead TEST"), preview.test_session():
+            self.fail("Unexpected landing page reached the workflow.")
+        self.browser.wait_for_event.assert_not_called()
+        self.browser.close.assert_called_once_with()
+
+    def test_explicit_review_waits_for_context_even_when_the_original_tab_is_gone(self):
+        with preview.test_session() as page:
+            self.browser.pages = [MagicMock(context=self.browser)]
+            preview.wait_for_close(page)
+            self.browser.pages = []
+            preview.wait_for_close(page)
+            self.browser.close.side_effect = PlaywrightError("already closed")
+        self.browser.wait_for_event.assert_called_once_with("close", timeout=0)
+
+    def test_close_error_does_not_hide_the_action_failure(self):
+        self.browser.close.side_effect = PlaywrightError("private-url")
+        with self.assertRaisesRegex(WorkflowUserError, "do not retry"), preview.test_session():
+            raise WorkflowUserError("Unconfirmed, do not retry.")
+        self.browser.close.assert_called_once_with()
 
 
 class PopulationPreviewTests(unittest.TestCase):

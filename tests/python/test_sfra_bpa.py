@@ -289,6 +289,7 @@ class DesignerTests(DesignerFixture):
             patch.object(preview, "open_test_home"),
         ):
             launch.return_value.pages = [self.page]
+            self.page.context = launch.return_value
             self.assertEqual(preview.run_test_session(lambda page: None, "TEST draft"), 0)
         self.assertNotIn("GLAEXTR", self.output.getvalue())
         launch.return_value.wait_for_event.assert_called_once_with("close", timeout=0)

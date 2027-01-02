@@ -26,7 +26,7 @@ for the selection criteria.
 See [Metabase's basic SQL parameter settings](https://www.metabase.com/docs/latest/questions/native-editor/basic-sql-parameters)
 and [export instructions](https://www.metabase.com/docs/latest/questions/exporting-results).
 
-## Run from the desktop app
+## Export from Connections
 
 Administrators select **Connections → SFRA — Student Financial Responsibility Agreement**.
 Choose TEST or PROD and enter one six-digit Banner term or a comma-separated
@@ -59,7 +59,41 @@ cannot prevent processing a population twice. Before operational use, verify
 the accepted filename and encoding, the Banner and Trailhead environment,
 and the imported population against the exact exported IDs.
 
-### Prepare a TEST run through schedule review
+## SFRA Holds in the desktop app
+
+Administrators open **Workflows → Assistant Bursar → SFRA Holds**.
+The card runs the [combined Python workflow](../../../workflows/sfra/review_test.py)
+in TEST from the desktop app. Finish any other automation using the shared
+Chrome profile first. Complete MyMines sign-in or MFA in Chrome if prompted.
+
+| TEST action | What the automation does |
+| --- | --- |
+| Prepare my account for review (default) | Use the signed-in Banner operator, prepare a fresh import and open the schedule preview. |
+| Prepare, schedule and verify my account | Prepare a fresh import, submit one schedule for the operator and verify the new request. |
+| Schedule and verify my reviewed CSV | Check the original operator-only TEST CSV against GLAEXTR and the published settings, then schedule and verify. Skip clearing, importing and publishing. |
+| Prepare a TEST Insights population for review | Use the existing TEST connection, Banner terms and inclusive AB cutoff. Supply the previous TEST CSV if the existing extract has members. Stop at the preview. |
+
+1. Choose the action, an existing restricted output folder and the last day
+   to add classes. Choose the dates explicitly on this form. The cutoff
+   saved in Connections applies only to exports there. Leave **Earlier
+   schedule today** empty for a first run. For a repeat, use the
+   [accepted self-test rules](#submit-an-operator-only-test-request).
+2. Select **Review TEST action**. Check the action, dates and inclusive
+   duration for both expiration fields. **Fresh preparation changes TEST
+   even during review.** It can replace the verified extract, run GJRPSIM
+   and publish changed settings.
+3. **Prepare TEST review** leaves the schedule open in Chrome. Inspect it,
+   then close the automation window without submitting to return to the app.
+   **Schedule my TEST account** submits once and checks execution in Workflow
+   Runs. This can take several minutes. A verified request awaiting signature
+   is a successful test. The app closes its automation window, returns the
+   counts and resets the action to review without waiting for anyone to sign.
+4. Check the result for exclusions. The restricted folder contains any
+   exclusion CSV with IDs and reasons. An active AB hold on the operator
+   prevents another self-test. If execution is uncertain, inspect the
+   existing job and schedule before taking any further action.
+
+## Prepare a TEST run through schedule review
 
 The [combined workflow](../../../workflows/sfra/review_test.py) addresses
 [issue #95](https://github.com/JoshuaKosakowsky/HigherEd_Automation/issues/95).

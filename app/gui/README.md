@@ -138,6 +138,15 @@ The integrated workflows are:
   lists Student Testing Population once. A grant for either previous sampling
   entry resolves to `population_testing` and covers both types. The separate
   1098-T Reconciliation tool remains administrator-only.
+- **Assistant Bursar → SFRA Holds** is administrator-only and runs in TEST.
+  Choose an existing restricted folder and the last day to add classes.
+  **Review TEST action** shows the shared expiration duration and the changes
+  to confirm. The default prepares a schedule preview. Fresh preparation
+  can replace the verified Banner extract, submit GJRPSIM and publish
+  changed TEST workflow settings. **Prepare, schedule and verify my account**
+  also submits one request for the signed-in operator. It verifies execution
+  without waiting for a signature. TEST Insights populations always stop
+  at review. See the [SFRA Holds desktop options](../../query/AR/sfra/README.md#sfra-holds-in-the-desktop-app).
 - **Refund Review** is administrator-only. Choose **Drop, browse, or enter
   source file paths** for matching transaction and account-context XLSX/CSV
   exports, or **Run batched extracts from PROD Insights** to extract both inputs directly
@@ -359,7 +368,8 @@ comma-separated list and choose the inclusive AB hold cutoff in the calendar.
 for this workstation user until they choose a different date. Administrators
 can save the usual Excel report or choose **Run SFRA and save GJRPSIM CSV**
 and select a folder for a timestamped local file with ID and last name.
-Neither action changes Banner. See the
+Neither action changes Banner. For TEST automation, use **Workflows →
+Assistant Bursar → SFRA Holds**. See the
 [SFRA query and CSV rules](../../query/AR/sfra/README.md).
 
 In **0.29.0**, **Connections → Late fees — Student detail and population

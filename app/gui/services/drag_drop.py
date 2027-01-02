@@ -1,4 +1,4 @@
-"""Native Qt file input with path entry, browsing, and local file drops."""
+"""Native Qt file and folder inputs with path entry, browsing, and local drops."""
 
 from pathlib import Path
 
@@ -22,6 +22,7 @@ class FileInput(QFrame):
         self.parameter = parameter
         self.multiple = parameter.kind == ParameterKind.MULTI_INPUT_FILE
         self.output = parameter.kind == ParameterKind.OUTPUT_FILE
+        self.directory = parameter.kind == ParameterKind.DIRECTORY
         self.setObjectName("fileInput")
         self.setAcceptDrops(not self.output)
         layout = QVBoxLayout(self)
@@ -30,6 +31,7 @@ class FileInput(QFrame):
         row = QHBoxLayout()
         row.addWidget(label(
             "OUTPUT LOCATION" if self.output else
+            "DROP A FOLDER HERE" if self.directory else
             "DROP FILES HERE" if self.multiple else "DROP A FILE HERE", "eyebrow"
         ), 1)
         row.addWidget(button("Browse…", self._browse))
@@ -42,7 +44,7 @@ class FileInput(QFrame):
                 self.editor.setPlainText("\n".join(str(item) for item in parameter.default))
         else:
             self.editor = QLineEdit(str(parameter.default or ""))
-            self.editor.setPlaceholderText("Or paste a file path")
+            self.editor.setPlaceholderText("Or paste a folder path" if self.directory else "Or paste a file path")
             self.editor.setClearButtonEnabled(True)
         self.editor.setAccessibleName(parameter.label)
         # Editors otherwise consume external drops as text instead of file URLs.
@@ -105,7 +107,12 @@ class FileInput(QFrame):
             event.ignore()
 
     def accept_paths(self, paths: tuple[Path, ...]) -> bool:
-        if self.output or not paths or any(not path.is_file() for path in paths):
+        if self.directory:
+            if len(paths) != 1 or not paths[0].is_absolute() or not paths[0].is_dir():
+                self.error.setText("Choose one existing folder.")
+                self.error.show()
+                return False
+        elif self.output or not paths or any(not path.is_file() for path in paths):
             self.error.setText("Choose local files, not folders or web links.")
             self.error.show()
             return False
@@ -133,7 +140,11 @@ class FileInput(QFrame):
             for name, patterns in (self.parameter.file_types or (("All files", "*"),))
         )
         current = self.text().strip().strip('"')
-        if self.multiple:
+        if self.directory:
+            path = QFileDialog.getExistingDirectory(self, self.parameter.label, current)
+            if path:
+                self.accept_paths((Path(path),))
+        elif self.multiple:
             paths, _ = QFileDialog.getOpenFileNames(self, self.parameter.label, "", filters)
             if paths:
                 self.accept_paths(tuple(Path(path) for path in paths))

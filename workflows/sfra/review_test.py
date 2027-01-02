@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import csv
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import date, datetime
 from functools import partial
@@ -76,6 +77,7 @@ def run(
     page: Page, *, directory: Path, last_add_date: date, terms: str | None = None,
     hold_cutoff: str | None = None, previous_csv: Path | None = None, operator_only: bool = False,
     submit_self_test: bool = False, prepared_csv: Path | None = None, after_completed: datetime | None = None,
+    report: Callable[[str], None] = lambda _: None,
 ) -> Review:
     """Start on TEST Home. Submission is restricted to the verified operator's own account."""
     _validate_mode(operator_only, submit_self_test, prepared_csv, after_completed)
@@ -87,11 +89,13 @@ def run(
     if operator_only:
         if any(value is not None for value in (terms, hold_cutoff, previous_csv)):
             raise WorkflowUserError("The TEST operator fixture cannot be combined with an Insights population.")
+        report("Checking your TEST account in GLAEXTR and SOAHOLD")
         operator, rows = _operator_fixture(page, today, require_member=prepared_csv is not None)
         previous = (operator[1:],)
     else:
         if not terms or not hold_cutoff:
             raise WorkflowUserError("Provide the Banner terms and inclusive AB cutoff for TEST Insights.")
+        report("Checking SFRA eligibility and AB holds in TEST Insights")
         rows = candidates.load_candidates(terms=terms, hold_cutoff=hold_cutoff)
         operator = None
         previous = read_test_csv(previous_csv).ids if previous_csv else ()
@@ -112,15 +116,19 @@ def run(
         raise WorkflowUserError("The TEST CSV does not match the verified population. Nothing submitted.")
     prior = None
     if submit_self_test:
+        report("Checking previous TEST schedules before proceeding")
         prior = schedule_test.check_before_self_test(page, operator=operator, completed_slot=after_completed)
     if prepared_csv is None:
+        report("Verifying the existing TEST population in GLAEXTR")
         before = preview.lookup_population(page, operator=operator)
         page, operator = before.frame.page, before.operator
         if before.count:
             if not previous:
                 raise WorkflowUserError("Verify the prior TEST CSV before replacing an existing population.")
+            report("Clearing the verified TEST population and checking that GLAEXTR is empty")
             clear_test.clear_verified(before, previous)
         return_to_test_home(page)
+        report("Uploading through GJAJFLU, running GJRPSIM and reconciling GLAEXTR")
         imported = import_test.run(page, source=source, submit=True, operator=operator)
         if imported != len(source.ids):
             raise WorkflowUserError("Unconfirmed TEST import. Inspect GLAEXTR. Do not repeat the job.")
@@ -131,8 +139,10 @@ def run(
     if date.today() != today:
         raise WorkflowUserError("The date changed after import. Review the TEST dates before publication.")
     if prepared_csv is None:
+        report("Checking the TEST workflow and publishing any required changes")
         bpa_test.prepare_for_review(page, days=days)
     else:
+        report("Checking the published TEST workflow against the reviewed settings")
         bpa_test.prepare_for_review(page, days=days, verify_only=True)
     # The person filter refers to a mutable extract. Check again after publication.
     return_to_test_home(page)
@@ -140,12 +150,14 @@ def run(
         if date.today() != today:
             raise WorkflowUserError("The date changed during preparation. No TEST schedule submitted.")
         # submit_self_test rechecks GLAEXTR, SOAHOLD and schedule history.
+        report("Scheduling one TEST request and verifying execution. This can take several minutes.")
         runs = schedule_test.submit_self_test(page, cwid=source.ids[0], prior=prior)
         print(
             f"TEST schedule executed. 1 request, {runs.awaiting_signature} awaiting signature, "
             f"{runs.completed_accepted} accepted, 0 errors.", flush=True,
         )
         return Review(len(rows), excluded, log, path, 1, runs)
+    report("Rechecking GLAEXTR and preparing the TEST schedule for review")
     final = preview.lookup_population(page, operator=operator)
     verify_membership(final, source.ids)
     if date.today() != today:

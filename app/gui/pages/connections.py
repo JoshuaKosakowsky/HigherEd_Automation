@@ -9,12 +9,13 @@ from typing import Callable
 
 from PySide6.QtCore import QDate, QSettings, Qt, QTimer, Signal
 from PySide6.QtWidgets import (
-    QFileDialog, QCalendarWidget, QComboBox, QDateEdit, QDialog, QDialogButtonBox, QFormLayout,
+    QFileDialog, QComboBox, QDateEdit, QDialog, QDialogButtonBox, QFormLayout,
     QHBoxLayout, QLineEdit, QMessageBox, QProgressBar, QScrollArea,
     QVBoxLayout, QWidget,
 )
 
 from app.gui import APP_NAME
+from app.gui.date_picker import choose_date
 from app.gui.models import WorkflowContext, WorkflowDefinition, WorkflowMode
 from app.gui.parameter_defaults import ParameterDefaults
 from app.gui.services.execution import WorkflowExecutor
@@ -236,21 +237,9 @@ class ConnectionsPage(QScrollArea):
         self.sfra_cutoff_button.setAccessibleName(f"AB hold cutoff date (inclusive), {text}")
 
     def _choose_sfra_cutoff(self) -> None:
-        dialog = QDialog(self)
-        dialog.setWindowTitle("AB hold cutoff date")
-        layout = QVBoxLayout(dialog)
-        calendar = QCalendarWidget(dialog)
-        calendar.setDateRange(QDate(1, 1, 1), QDate(9999, 12, 31))
-        calendar.setSelectedDate(self._sfra_hold_cutoff if self._sfra_hold_cutoff.isValid() else QDate.currentDate())
-        layout.addWidget(calendar)
-        controls = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
-        controls.accepted.connect(dialog.accept)
-        controls.rejected.connect(dialog.reject)
-        calendar.activated.connect(dialog.accept)
-        layout.addWidget(controls)
-        if dialog.exec() == QDialog.DialogCode.Accepted:
-            self._save_sfra_cutoff(calendar.selectedDate())
-        dialog.deleteLater()
+        cutoff = choose_date(self, "AB hold cutoff date", self._sfra_hold_cutoff)
+        if cutoff is not None:
+            self._save_sfra_cutoff(cutoff)
 
     def _save_sfra_cutoff(self, cutoff: QDate) -> None:
         self._sfra_hold_cutoff = cutoff

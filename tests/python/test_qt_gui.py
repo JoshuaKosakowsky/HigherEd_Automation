@@ -17,16 +17,16 @@ from unittest.mock import PropertyMock, patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from PySide6.QtCore import QMimeData, QPoint, QPointF, Qt, QUrl, QTimer
+from PySide6.QtCore import QDate, QMimeData, QPoint, QPointF, Qt, QUrl, QTimer
 from PySide6.QtGui import QDropEvent, QWheelEvent
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import (
-    QApplication, QCheckBox, QComboBox, QDialogButtonBox, QFormLayout, QInputDialog,
+    QApplication, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFormLayout, QInputDialog,
     QLabel, QLineEdit, QMessageBox, QPushButton, QSpinBox, QStatusBar,
 )
 
 from app.gui.main import AutomationApplication
-from app.gui.models import ParameterDefinition, ParameterKind, WorkflowContext, WorkflowDefinition, WorkflowMode, WorkflowResult
+from app.gui.models import ParameterDefinition, ParameterKind, SfraAction, WorkflowContext, WorkflowDefinition, WorkflowMode, WorkflowResult
 from app.gui.pages.access_management import ProfileDialog
 from app.gui.pages.workflow_detail import WorkflowDetailPage
 from app.gui.services.access import (
@@ -164,7 +164,7 @@ class QtGuiTests(unittest.TestCase):
         self.assertEqual(self.home_groups(), [
             ("Assistant Bursar", [
                 "1098-T Reconciliation", "Canadian TL11A Review", "CSMF Recon",
-                "Refund Review", "Textbook Brokers", "Textbook Recon",
+                "Refund Review", "SFRA Holds", "Textbook Brokers", "Textbook Recon",
             ]),
             ("Bursar", ["Student Testing Population"]),
             ("Cashier", ["Check Scan Review", "Set Up Report Watcher"]),
@@ -174,7 +174,8 @@ class QtGuiTests(unittest.TestCase):
         ])
 
         for query, role, count in (
-            ("assistant bursar", "Assistant Bursar", 6),
+            ("assistant bursar", "Assistant Bursar", 7),
+            ("SFRA", "Assistant Bursar", 1),
             ("Testing", "Bursar", 1),
             ("Fee Assessment", "Bursar", 1),
             ("Cashier Tools", "Cashier", 2),
@@ -194,6 +195,118 @@ class QtGuiTests(unittest.TestCase):
         home.search.clear()
         self.assertTrue(all(not heading.isHidden() for heading, _ in home.categories))
         self.assertTrue(home.empty.isHidden())
+
+    def test_sfra_is_hidden_even_with_explicit_staff_grant(self):
+        self.payload["views"]["analyst"]["workflows"] = ["sfra"]
+        self.write_policy()
+        self.assertFalse(self.open_app("STAFF").visible_workflows)
+
+    def test_sfra_requires_dates_and_only_reviews_visible_inputs(self):
+        window = self.open_app()
+        window.show_workflow(get_workflow("sfra"))
+        page = window.current_page
+        inputs = page.inputs
+        self.assertEqual(inputs["action"].text(), SfraAction.REVIEW.value)
+        self.assertEqual(page.mode.count(), 1)
+        self.assertEqual(page.mode.currentData(), "TEST")
+        inputs["directory"].setText(str(self.root))
+        with patch.object(page, "_confirm", return_value=False) as confirm:
+            with patch("app.gui.date_picker.choose_date", return_value=None):
+                inputs["last_add_date"].button.click()
+            page._run()
+            confirm.assert_not_called()
+            self.assertIn("Last day", page.error.text())
+            with patch("app.gui.date_picker.choose_date", return_value=QDate.currentDate().addDays(4)):
+                inputs["last_add_date"].button.click()
+            choices = {b.text(): b for b in inputs["action"].options.buttons()}
+            choices[SfraAction.RESUME.value].click()
+            self.assertFalse(inputs["prepared_csv"].isHidden())
+            self.assertIn("Skip import", page.sfra_notice.text())
+            page._run()
+            confirm.assert_not_called()
+            inputs["prepared_csv"].setText("missing.csv")
+            inputs["after_completed"].setText("invalid time")
+            choices[SfraAction.INSIGHTS.value].click()
+            self.assertTrue(inputs["prepared_csv"].isHidden())
+            self.assertTrue(inputs["after_completed"].isHidden())
+            self.assertIn("without submitting", page.sfra_notice.text())
+            with patch("app.gui.date_picker.choose_date", return_value=QDate(2098, 11, 4)):
+                inputs["hold_cutoff"].button.click()
+            inputs["terms"].setText("invalid")
+            page._run()
+            confirm.assert_not_called()
+            self.assertIn("six-digit", page.error.text())
+            inputs["terms"].setText("209910, 209955")
+            page._run()
+            self.assertEqual(set(confirm.call_args.args[0].parameters), set(SfraAction.INSIGHTS.fields))
+            self.assertEqual(confirm.call_args.args[0].parameters["hold_cutoff"], "2098-11-04")
+            choices[SfraAction.REVIEW.value].click()
+            page._run()
+            self.assertEqual(set(confirm.call_args.args[0].parameters), set(SfraAction.REVIEW.fields))
+        self.assertFalse(window.executor.is_running)
+
+    def test_sfra_self_test_runs_once_through_gui_worker_and_resets_to_review(self):
+        import pandas as pd
+        from workflows.sfra import review_test as review
+
+        window = self.open_app()
+        window.show_workflow(get_workflow("sfra"))
+        page = window.current_page
+        inputs = page.inputs
+        next(b for b in inputs["action"].options.buttons() if b.text() == SfraAction.SCHEDULE.value).click()
+        inputs["directory"].setText(str(self.root))
+        with patch("app.gui.date_picker.choose_date", return_value=QDate.currentDate().addDays(74)):
+            inputs["last_add_date"].button.click()
+
+        def confirm(dialog):
+            labels = [item.text() for item in dialog.findChildren(QLabel)]
+            self.assertIn("75 days", labels)
+            self.assertIn("TEST MODE", labels)
+            buttons = dialog.findChild(QDialogButtonBox)
+            self.assertTrue(buttons.button(QDialogButtonBox.StandardButton.Cancel).isDefault())
+            submit = next(item for item in buttons.buttons() if item.text() == "Schedule my TEST account")
+            submit.click()
+            return dialog.result()
+
+        self.enterContext(patch("app.gui.services.sfra.get_shared_gui_access_path", return_value=self.policy))
+        self.enterContext(patch("app.gui.services.sfra.get_current_login", return_value="OWNER"))
+        session = self.enterContext(patch.object(review.preview, "test_session"))
+        browser = session.return_value.__enter__.return_value
+        wait = self.enterContext(patch.object(review.preview, "wait_for_close"))
+        self.enterContext(patch.object(review, "verify_test_page"))
+        self.enterContext(patch.object(review, "return_to_test_home"))
+        rows = pd.DataFrame([{"id": "00000007", "last_name": "", "active_ab": False}])
+        self.enterContext(patch.object(review, "_operator_fixture", return_value=("M00000007", rows)))
+        lookup = self.enterContext(patch.object(review.preview, "lookup_population"))
+        lookup.return_value = review.preview.Population(browser.main_frame, "M00000007", 0)
+        browser.main_frame.page = browser
+        self.enterContext(patch.object(review.schedule_test, "check_before_self_test", return_value=None))
+        importer = self.enterContext(patch.object(review.import_test, "run", return_value=1))
+        designer = self.enterContext(patch.object(review.bpa_test, "prepare_for_review"))
+        submit = self.enterContext(patch.object(review.schedule_test, "submit_self_test",
+                                                return_value=review.RunCounts(1, 0)))
+        with patch.object(QMessageBox, "warning") as warning:
+            with patch.object(QDialog, "exec", return_value=QDialog.DialogCode.Rejected):
+                page._run()
+            session.assert_not_called()
+            with patch.object(QDialog, "exec", new=confirm):
+                page._run()
+                page._run()
+            self.assertFalse(page.run_button.isEnabled())
+            deadline = time.monotonic() + 5
+            while page.result_queue is not None and time.monotonic() < deadline:
+                QTest.qWait(20)
+            self.assertIsNone(page.result_queue)
+            warning.assert_not_called()
+        self.assertEqual(page.output_path.read_bytes(), b"ID,Last Name\r\n00000007,\r\n")
+        importer.assert_called_once()
+        designer.assert_called_once_with(browser, days=75)
+        submit.assert_called_once_with(browser, cwid="00000007", prior=None)
+        wait.assert_not_called()
+        self.assertIn("awaiting signature", page.status_label.text())
+        self.assertNotIn("00000007", page.status_label.text())
+        self.assertEqual(inputs["action"].text(), SfraAction.REVIEW.value)
+        self.assertTrue(page.run_button.isEnabled())
 
     def test_shared_collections_report_keeps_its_role_in_grad_contracts_view(self):
         self.payload["users"]["STAFF"]["view"] = "Grad Contracts"
@@ -1000,6 +1113,42 @@ class QtGuiTests(unittest.TestCase):
         self.assertEqual(single.text(), "")
         field.close()
         single.close()
+
+    def test_directory_picker_accepts_one_folder_and_preserves_selection_on_cancel_or_bad_drop(self):
+        folder = self.root / "Restricted files"
+        folder.mkdir()
+        field = FileInput(ParameterDefinition("directory", "Output folder", ParameterKind.DIRECTORY))
+        self.addCleanup(field.close)
+        with patch("app.gui.services.drag_drop.QFileDialog.getExistingDirectory",
+                   side_effect=[str(folder), ""]) as browse:
+            field._browse()
+            self.assertEqual(field.text(), str(folder))
+            field._browse()
+            browse.assert_called_with(field, "Output folder", str(folder))
+            self.assertEqual(field.text(), str(folder))
+        for bad_drop in ((), (self.policy,), (folder, self.root), (Path("."),)):
+            with self.subTest(paths=bad_drop):
+                self.assertFalse(field.accept_paths(bad_drop))
+                self.assertEqual(field.text(), str(folder))
+        mime = QMimeData()
+        mime.setUrls([QUrl.fromLocalFile(str(self.root))])
+        event = QDropEvent(QPointF(10, 10), Qt.DropAction.CopyAction, mime,
+                           Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier)
+        field.dropEvent(event)
+        self.assertTrue(event.isAccepted())
+        self.assertEqual(field.text(), str(self.root))
+        self.assertTrue(field.error.isHidden())
+
+    def test_directory_parameter_requires_an_existing_absolute_folder(self):
+        folder = self.root / "Restricted files"
+        folder.mkdir()
+        parameter = ParameterDefinition("directory", "Output folder", ParameterKind.DIRECTORY)
+        self.assertEqual(parse_parameters((parameter,), {"directory": f'"{folder}"'}), {"directory": folder})
+        for path in ("", ".", str(self.policy), str(folder / "missing")):
+            with self.subTest(path=path), self.assertRaises(ValueError):
+                parse_parameters((parameter,), {"directory": path})
+        self.assertEqual(parse_parameters((replace(parameter, required=False),), {"directory": ""}),
+                         {"directory": None})
 
     def test_existing_parameter_validation_preserved(self):
         percent = ParameterDefinition("p", "Percent", ParameterKind.PERCENT, minimum=1, maximum=100)
