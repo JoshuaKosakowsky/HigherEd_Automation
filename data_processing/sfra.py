@@ -8,7 +8,6 @@ from io import StringIO
 import os
 from pathlib import Path
 import re
-import secrets
 from tempfile import TemporaryDirectory
 
 import pandas as pd
@@ -18,7 +17,8 @@ from shared.workflow_errors import WorkflowUserError
 
 
 _HEADER = ("ID", "Last Name")
-_TEST_NAME = re.compile(r"GJRPSIM_TEST_([0-9]{8}_[0-9]{6})_[0-9a-f]{8}\.csv")
+# Previously reviewed TEST exports may still have the original eight-digit hex suffix.
+_TEST_NAME = re.compile(r"GJRPSIM_TEST_([0-9]{8}_[0-9]{6})(?:_[0-9a-f]{8})?\.csv")
 
 
 def sfra_expiration_days(start: date, end: date) -> int:
@@ -44,9 +44,7 @@ class GjrpsimCsv:
         match = _TEST_NAME.fullmatch(self.name)
         if not match:
             raise WorkflowUserError("Only a timestamped TEST filename can be sent to Banner.")
-        timestamp = match[1][2:].replace("_", "")
-        suffix = self.name.removesuffix(".csv").split("_")[-1][:5]
-        return f"GJRPSIM_{timestamp}_{suffix}.csv"
+        return f"GJRPSIM_{match[1]}.csv"
 
 
 def _check_student(cwid: str, name: str, seen: set[str]) -> None:
@@ -104,7 +102,7 @@ def read_test_csv(path: Path) -> GjrpsimCsv:
 
 
 def write_gjrpsim_csv(students: pd.DataFrame, directory: Path, environment: str) -> Path:
-    """Publish a complete, uniquely named CSV without replacing another run."""
+    """Publish a timestamped CSV without replacing another run."""
     if environment not in {"TEST", "PROD"}:
         raise WorkflowUserError("Choose TEST or PROD for the SFRA export.")
     if not directory.is_absolute() or not directory.is_dir():
@@ -114,8 +112,7 @@ def write_gjrpsim_csv(students: pd.DataFrame, directory: Path, environment: str)
     if students.empty:
         raise WorkflowUserError("No eligible students. No CSV was saved.")
 
-    # Separate workstations can finish in the same second and share an upload area.
-    output = directory / f"GJRPSIM_{environment}_{datetime.now():%Y%m%d_%H%M%S}_{secrets.token_hex(4)}.csv"
+    output = directory / f"GJRPSIM_{environment}_{datetime.now():%Y%m%d_%H%M%S}.csv"
     with TemporaryDirectory(prefix=".sfra-", dir=directory) as staging:
         staged = Path(staging) / "population.tmp"
         with staged.open("x", encoding="utf-8", newline="") as stream:
@@ -128,8 +125,13 @@ def write_gjrpsim_csv(students: pd.DataFrame, directory: Path, environment: str)
                 _check_student(cwid, name, seen)
                 writer.writerow((cwid, name))
 
-        if os.name == "nt":
-            staged.rename(output)  # Windows refuses to rename over an existing file.
-        else:
-            os.link(staged, output)
+        try:
+            if os.name == "nt":
+                staged.rename(output)  # Windows refuses to rename over an existing file.
+            else:
+                os.link(staged, output)
+        except FileExistsError:
+            raise WorkflowUserError(
+                "A GJRPSIM export already exists for this second in the selected folder. No file was replaced."
+            ) from None
     return output

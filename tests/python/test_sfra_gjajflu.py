@@ -13,11 +13,11 @@ from workflows.sfra import gjajflu
 
 OPERATOR = "TEST_OPERATOR"
 SOURCE = GjrpsimCsv(
-    "GJRPSIM_TEST_20990102_030405_abcdef12.csv",
+    "GJRPSIM_TEST_20990102_030405.csv",
     'ID,Last Name\r\nTEST_A,"García, Example"\r\n0007,\r\n'.encode(),
     ("TEST_A", "0007"),
 )
-BANNER_NAME = "GJRPSIM_990102030405_abcde.csv"
+BANNER_NAME = "GJRPSIM_20990102_030405.csv"
 
 
 class UploadTests(unittest.TestCase):

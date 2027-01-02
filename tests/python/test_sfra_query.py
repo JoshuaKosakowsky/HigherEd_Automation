@@ -208,19 +208,19 @@ class GjrpsimCsvTests(unittest.TestCase):
             "first_name": ["Omit", "Omit"],
         })
 
-    def test_template_bytes_unique_same_second_names_and_no_overwrite(self):
-        with (
-            patch("data_processing.sfra.datetime") as clock,
-            patch("data_processing.sfra.secrets.token_hex", side_effect=["abcdef12", "123456ab", "abcdef12"]),
-        ):
+    def test_timestamp_to_the_second_preserves_template_bytes_and_prevents_overwrite(self):
+        with patch("data_processing.sfra.datetime") as clock:
             clock.now.return_value = datetime(2099, 1, 2, 3, 4, 5)
             first = write_gjrpsim_csv(self.students, self.directory, "TEST")
-            second = write_gjrpsim_csv(self.students, self.directory, "TEST")
-            self.assertEqual(first.name, "GJRPSIM_TEST_20990102_030405_abcdef12.csv")
-            self.assertNotEqual(first, second)
-            with self.assertRaises(FileExistsError):
+            self.assertEqual(first.name, "GJRPSIM_TEST_20990102_030405.csv")
+            with self.assertRaisesRegex(WorkflowUserError, "No file was replaced"):
                 write_gjrpsim_csv(self.students.iloc[:1], self.directory, "TEST")
-        self.assertEqual(set(self.directory.iterdir()), {first, second})
+            prod = write_gjrpsim_csv(self.students, self.directory, "PROD")
+            self.assertEqual(prod.name, "GJRPSIM_PROD_20990102_030405.csv")
+            clock.now.return_value = datetime(2099, 1, 2, 3, 4, 6)
+            second = write_gjrpsim_csv(self.students, self.directory, "TEST")
+            self.assertEqual(second.name, "GJRPSIM_TEST_20990102_030406.csv")
+        self.assertEqual(set(self.directory.iterdir()), {first, prod, second})
         self.assertEqual(first.read_bytes(), (
             'ID,Last Name\r\n00001,"García, ""Test"""\r\nTEST-2,\r\n'
         ).encode("utf-8"))

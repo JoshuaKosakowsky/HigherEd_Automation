@@ -47,11 +47,14 @@ without a byte order mark. The first column preserves CWID text including
 leading zeros. A missing last name yields an empty second field. Avoid
 resaving in Excel, which can change the IDs.
 
-For example, `GJRPSIM_TEST_20990102_030405_abcdef12.csv` identifies the
-Insights environment, local date and time to the second, and a random suffix
-to distinguish simultaneous exports. Existing files are never overwritten.
+For example, `GJRPSIM_TEST_20990102_030405.csv` identifies the environment
+and local date and time to the second. If the name already exists in the
+selected folder, the export stops and leaves the existing file intact.
 An empty result creates no file. A missing, invalid or duplicate CWID stops
 the whole export.
+
+Earlier TEST CSVs with an eight-character hexadecimal suffix remain valid
+for review and scheduling. Keep the original filename.
 
 This step only prepares a local file. It does not clear GLAEXTR, upload to
 GJAJFLU, submit GJRPSIM or apply holds. The filename reduces collisions but
@@ -249,9 +252,9 @@ example path with the original TEST CSV.
 
 | Action | Command |
 | --- | --- |
-| Compare the existing GLAEXTR list read-only | `python -m workflows.sfra.import_test "/path/GJRPSIM_TEST_20990102_030405_abcdef12.csv"` |
-| Upload and submit once, then compare | `python -m workflows.sfra.import_test "/path/GJRPSIM_TEST_20990102_030405_abcdef12.csv" --submit` |
-| Compare an existing upload and prepare an unsubmitted schedule | `python -m workflows.sfra.import_test "/path/GJRPSIM_TEST_20990102_030405_abcdef12.csv" --review-schedule` |
+| Compare the existing GLAEXTR list read-only | `python -m workflows.sfra.import_test "/path/GJRPSIM_TEST_20990102_030405.csv"` |
+| Upload and submit once, then compare | `python -m workflows.sfra.import_test "/path/GJRPSIM_TEST_20990102_030405.csv" --submit` |
+| Compare an existing upload and prepare an unsubmitted schedule | `python -m workflows.sfra.import_test "/path/GJRPSIM_TEST_20990102_030405.csv" --review-schedule` |
 
 Use only approved TEST input. The importer checks the TEST filename,
 timestamp, exact CSV formatting and unique nonempty IDs. A filename cannot
@@ -263,11 +266,11 @@ With `--submit`, the command performs these checks and actions.
 1. Look up the signed-in operator's **AR_STU / AR_SFRA_ELIG_REG_NEW / JPHOU**
    extract in GLAEXTR. Stop if it contains any rows. Clearing it requires
    the separate clear command and an approved count.
-2. Upload to a blank GJAJFLU row for **GJRPSIM**. Both Banner filename
-   fields allow 30 characters, so the example above becomes
-   `GJRPSIM_990102030405_abcde.csv`. This preserves second precision and
-   five random hex digits. Verify both names, the success notice and the
-   stored file path. Recheck that the same operator's extract is empty.
+2. Upload to a blank GJAJFLU row for **GJRPSIM**. Banner uses
+   `GJRPSIM_20990102_030405.csv` to fit both 30-character fields.
+   Different workstations exporting in the same second can generate the
+   same Banner name. Verify both names, the success notice and the stored
+   file path. Recheck that the same operator's extract is empty.
 3. Submit GJRPSIM through GJAPCTL with **DATABASE** output and no saved
    defaults or scheduled time. Verify all nine rows before Save. Use the
    three keys above, manual records (`M`), current IDs (`I`), the exact

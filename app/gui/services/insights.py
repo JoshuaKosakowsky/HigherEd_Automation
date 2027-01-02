@@ -212,8 +212,6 @@ def run_insights_connection(context: WorkflowContext) -> WorkflowResult:
                         return WorkflowResult(True, f"{settings.environment}: no eligible students. No CSV created.")
                     try:
                         csv_path = write_gjrpsim_csv(result, gjrpsim_directory, settings.environment)
-                    except FileExistsError:
-                        return WorkflowResult(False, "GJRPSIM filename already exists. No file was replaced.")
                     except (OSError, ValueError):
                         return WorkflowResult(False, "Could not save the GJRPSIM CSV. Check the selected folder.")
                     return WorkflowResult(

@@ -14,7 +14,7 @@ from workflows.sfra import gjrpsim
 
 
 SOURCE = GjrpsimCsv(
-    "GJRPSIM_TEST_20960229_030405_c0ffee01.csv",
+    "GJRPSIM_TEST_20960229_030405.csv",
     b"ID,Last Name\r\nTEST_A,Example\r\n",
     ("TEST_A",),
 )
@@ -24,7 +24,7 @@ EXPECTED = (
     ("Creator ID", "JPHOU"),
     ("System Indicator (S or M)", "M"),
     ("Import Type (I or P)", "I"),
-    ("File path or file name", "GJRPSIM_960229030405_c0ffe.csv"),
+    ("File path or file name", "GJRPSIM_20960229_030405.csv"),
     ("Purge all records (Y or N)", "N"),
     ("Check ID as Previous (Y or N)", "N"),
     ("Check ID on Last Name (Y or N)", "N"),
@@ -34,8 +34,8 @@ EXPECTED = (
 class ParameterTests(unittest.TestCase):
     def test_nine_manual_import_parameters_use_the_uploaded_name(self):
         self.assertEqual(gjrpsim.parameters(SOURCE), EXPECTED)
-        other = replace(SOURCE, name=SOURCE.name.replace("c0ffee01", "abcde123"))
-        self.assertEqual(gjrpsim.parameters(other)[5][1], "GJRPSIM_960229030405_abcde.csv")
+        other = replace(SOURCE, name=SOURCE.name.replace("030405", "030406"))
+        self.assertEqual(gjrpsim.parameters(other)[5][1], "GJRPSIM_20960229_030406.csv")
 
     def test_generic_and_production_filenames_rejected(self):
         for name in ("GJRPSIM.csv", SOURCE.name.replace("_TEST_", "_PROD_")):

@@ -145,11 +145,22 @@ class TestReview(unittest.TestCase):
 
     def test_nonempty_extract_needs_prior_csv_with_same_members(self):
         self.lookup.return_value = self.population("TEST_B")
+        clock = self.enterContext(patch("data_processing.sfra.datetime", wraps=datetime))
+        clock.now.side_effect = [datetime(2099, 1, 1, 9, 0, second) for second in range(3)]
         prior = write_gjrpsim_csv(self.query.return_value, self.directory, "TEST")
         with self.assertRaisesRegex(WorkflowUserError, "prior TEST CSV"):
             self.prepare(**QUERY)
         with self.assertRaisesRegex(WorkflowUserError, "Missing 1"):
             self.prepare(**QUERY, previous_csv=prior)
+        self.assert_no_changes()
+
+    def test_same_second_export_stops_before_any_banner_changes(self):
+        with patch("data_processing.sfra.datetime", wraps=datetime) as clock:
+            clock.now.return_value = datetime(2099, 1, 1, 9)
+            write_gjrpsim_csv(self.query.return_value, self.directory, "TEST")
+            with self.assertRaisesRegex(WorkflowUserError, "No file was replaced"):
+                self.prepare(**QUERY)
+        self.lookup.assert_not_called()
         self.assert_no_changes()
 
     def test_same_count_substitution_after_publication_blocks_review(self):
@@ -240,8 +251,9 @@ class TestReview(unittest.TestCase):
         self.assertIn("1 awaiting signature, 0 accepted", self.output.getvalue())
         self.assertNotIn(SELF, self.output.getvalue() + repr(result) + repr(progress))
 
-    def test_prepared_csv_command_skips_import_and_passes_verified_prior_run(self):
-        source = write_gjrpsim_csv(pd.DataFrame([{"id": SELF, "last_name": ""}]), self.directory, "TEST")
+    def test_legacy_prepared_csv_skips_import_and_passes_verified_prior_run(self):
+        source = self.directory / "GJRPSIM_TEST_20990101_123000_abcdef12.csv"
+        source.write_bytes(f"ID,Last Name\r\n{SELF},\r\n".encode())
         self.lookup.return_value = self.population(SELF)
         slot = datetime.fromisoformat("2099-01-01T09:05-07:00")
         prior = self.history.return_value = review.schedule_test.CompletedTest(slot, "PREVIOUS", OPERATOR)

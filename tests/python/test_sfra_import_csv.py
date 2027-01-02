@@ -15,7 +15,7 @@ from shared.workflow_errors import WorkflowUserError
 class SfraImportCsvTests(unittest.TestCase):
     def setUp(self):
         self.directory = Path(self.enterContext(tempfile.TemporaryDirectory()))
-        self.path = self.directory / "GJRPSIM_TEST_20960229_235959_c0ffee01.csv"
+        self.path = self.directory / "GJRPSIM_TEST_20960229_235959.csv"
         self.header = b"ID,Last Name\r\n"
         self.content = self.header + b"TEST-1,Example\r\n"
 
@@ -38,11 +38,14 @@ class SfraImportCsvTests(unittest.TestCase):
 
     def test_requires_exact_test_filename_and_valid_timestamp(self):
         self.path.write_bytes(self.content)
-        self.assertEqual(read_test_csv(self.path).ids, ("TEST-1",))
+        snapshot = read_test_csv(self.path)
+        self.assertEqual(snapshot.ids, ("TEST-1",))
+        self.assertEqual(snapshot.banner_name, "GJRPSIM_20960229_235959.csv")
+        self.assertLessEqual(len(snapshot.banner_name), 30)
         for old, new in (
             ("TEST", "PROD"), ("TEST", "test"), ("2096", "2097"),
             ("235959", "240000"), ("235959", "235960"), ("235959", "35959"),
-            ("c0ffee01", "c0ffee0"), ("c0ffee01", "g0ffee01"), ("c0ffee01", "C0FFEE01"),
+            (".csv", "_c0ffee0.csv"), (".csv", "_g0ffee01.csv"), (".csv", "_C0FFEE01.csv"),
             (".csv", " (1).csv"), (".csv", ".csv.tmp"),
         ):
             with self.subTest(new=new):
