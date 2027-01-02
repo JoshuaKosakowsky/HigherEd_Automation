@@ -1,7 +1,8 @@
-"""Handle the optional saved MyMines login in a single automation tab."""
+"""Handle MyMines sign-in preferences and the optional saved login."""
 
 from __future__ import annotations
 
+import re
 from typing import TYPE_CHECKING
 
 from mymines.credentials import MyMinesCredential, MyMinesCredentialStore
@@ -14,6 +15,37 @@ if TYPE_CHECKING:
 
 IDENTIFIER = 'input[name="identifier"]'
 PASSWORD = 'input[type="password"]'
+KEEP_SIGNED_IN = re.compile(r"^\s*(?:keep me|stay) (?:signed|logged) in\s*$", re.I)
+
+
+def select_keep_signed_in(page: Page) -> None:
+    """Request persistence only when MyMines offers the explicit sign-in option."""
+    if not is_mines_page(page):
+        return
+    from playwright.sync_api import Error as PlaywrightError
+
+    try:
+        # Ignore hidden steps of a multi-page prompt. A styled checkbox can
+        # also hide the native input and expose only its associated label.
+        box = page.get_by_role("checkbox", name=KEEP_SIGNED_IN)
+        count = box.count()
+        if count > 1:
+            return
+        if count == 1 and (box.is_checked(timeout=1_000) or not box.is_enabled(timeout=1_000)):
+            return
+        label = page.locator("label:visible").filter(has_text=KEEP_SIGNED_IN)
+        if label.count() == 1 and label.evaluate(
+            """label => label.control?.matches('input[type=checkbox]:enabled')
+                && !label.control.checked""", timeout=1_000,
+        ):
+            if is_mines_page(page):
+                label.click(timeout=1_000)
+        elif count == 1 and is_mines_page(page) and box.is_visible():
+            box.check(timeout=1_000)
+    except PlaywrightError:
+        # A redirect can replace the prompt mid-check. Never retry a login or
+        # expose Playwright's sign-in URL in the log for an optional preference.
+        return
 
 
 class MyMinesSignIn:
@@ -38,6 +70,7 @@ class MyMinesSignIn:
 
     def advance(self) -> None:
         if self._credential is None:
+            select_keep_signed_in(self._page)
             return
         from playwright.sync_api import Error as PlaywrightError
 
@@ -46,6 +79,8 @@ class MyMinesSignIn:
                 self._submitted_username = submit_username(self._page, self._credential)
             if submit_password(self._page, self._credential, username_confirmed=self._submitted_username):
                 self._credential = None
+            else:
+                select_keep_signed_in(self._page)
         except PlaywrightError:
             # A timed-out click may have submitted. Do not retry or log browser details.
             self._credential = None
@@ -62,6 +97,9 @@ def submit_username(page: Page, credential: MyMinesCredential) -> bool:
     if not is_mines_page(page):
         return False
     identifier.fill(credential.username)
+    select_keep_signed_in(page)
+    if not is_mines_page(page):
+        return False
     next_button.click(timeout=10_000)
     return True
 
@@ -88,5 +126,8 @@ def submit_password(
     if not is_mines_page(page):
         return False
     password.fill(credential.password)
+    select_keep_signed_in(page)
+    if not is_mines_page(page):
+        return False
     verify.click(timeout=10_000)
     return True

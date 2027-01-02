@@ -241,9 +241,12 @@ PROD, MyMines, and Banner—shares:
 %LOCALAPPDATA%\HigherEdAutomation\Playwright\Shared_Chrome
 ```
 
-This lets the identity provider retain persistent recognition of the
-employee/device between runs when its policy permits. Session-only cookies
-still expire when the browser closes. API sessions remain separated by environment in Windows
+Connections and SFRA reuse this profile after Chrome or the app closes.
+No tab needs to stay open between jobs. When MyMines offers **Keep me
+signed in** or **Keep me logged in**, the sign-in helper checks it, including
+for manual logins. MyMines determines how long it recognizes the device
+and when MFA is required. Session-only cookies expire when Chrome closes.
+API sessions remain separated by environment in Windows
 Credential Manager. Chrome is the default on Windows and macOS. Edge remains
 available as an explicit fallback and uses a different profile;
 sharing one Chromium data directory between browser products can corrupt it.
@@ -261,14 +264,14 @@ For Mines, run:
 ```
 
 A browser window will open using the same Chrome automation profile for either
-command. Log in normally, complete 2FA, and select **remember this device** if
-prompted. When login is complete, return to PowerShell and press Enter. An
+command. Log in normally and complete 2FA. Separate device trust prompts
+remain manual. When login is complete, return to PowerShell and press Enter. An
 Insights **Connect and sign in** flow also initializes this profile, so a
 separate setup command is not required merely to use Insights.
 
-Only one automation browser can use a profile at a time. Close any existing
-automation browser window before starting another workflow. The profile may
-contain SSO cookies and local storage: never copy it, synchronize it through
+Only one automation browser can use a profile at a time. Finish desktop
+workflows before launching a standalone command with that profile. The profile
+may contain SSO cookies and local storage. Never copy it, synchronize it through
 OneDrive, commit it, or share it. **Sign out** on the Insights Connections page
 revokes its API session but does not erase browser cookies. Previous
 `Playwright_Profiles\Banner_*` and `Playwright_Profiles\mines_*` directories are

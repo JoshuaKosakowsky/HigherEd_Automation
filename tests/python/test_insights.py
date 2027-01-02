@@ -321,7 +321,7 @@ class InsightsBrowserAuthenticationTests(unittest.TestCase):
     def test_portal_entry_keeps_capture_scoped_to_insights(self) -> None:
         # Fake the browser dependency: no live credentials or browser required.
         context = MagicMock()
-        page = context.new_page.return_value
+        page = MagicMock(url="about:blank")
         context.pages = [page]
         playwright = MagicMock()
         playwright.chromium.launch_persistent_context.return_value = context
@@ -356,6 +356,7 @@ class InsightsBrowserAuthenticationTests(unittest.TestCase):
         launch = playwright.chromium.launch_persistent_context
         self.assertEqual(launch.call_args.kwargs["user_data_dir"], str(profile.profile_dir))
         self.assertEqual(launch.call_args.kwargs["channel"], "chrome")
+        context.new_page.assert_not_called()
         self.assertEqual(page.goto.call_args.args[0], "https://portal.example.edu/app/UserHome")
         page.get_by_text.assert_not_called()
         context.on.assert_called_once()
@@ -363,7 +364,7 @@ class InsightsBrowserAuthenticationTests(unittest.TestCase):
 
     def test_dashboard_opens_selected_experience_and_launches_insights(self) -> None:
         context = MagicMock()
-        page = context.new_page.return_value
+        page = MagicMock(url="about:blank")
         context.pages = [page]
         playwright = MagicMock()
         playwright.chromium.launch_persistent_context.return_value = context

@@ -1,4 +1,4 @@
-"""Keep a desktop automation browser on its owning Playwright thread."""
+"""Reuse an automation profile without leaving a placeholder tab open."""
 
 from __future__ import annotations
 
@@ -22,20 +22,24 @@ class BrowserTabs:
     previous: frozenset[Page]
 
     @classmethod
-    def start(cls, context: BrowserContext) -> BrowserTabs:
-        # Creating the tab pumps events queued while Playwright was idle. Take
-        # the snapshot afterwards so tabs opened between jobs stay untouched.
-        page = context.new_page()
+    def start(cls, context: BrowserContext, *, just_launched: bool = False) -> BrowserTabs:
+        # Use Chrome's startup tab for the task itself. A blank tab in an
+        # already-open window may belong to someone else.
+        if just_launched and context.pages and context.pages[0].url == "about:blank":
+            page = context.pages[0]
+        else:
+            # Opening a tab pumps pending events. Snapshot the other tabs afterwards.
+            page = context.new_page()
         return cls(context, page, frozenset(context.pages) - {page})
 
     @property
     def pages(self) -> list[Page]:
-        """Include tabs opened during this job, never the idle or previous tabs."""
+        """Include the task tab and its popups, excluding previous tabs."""
         return [page for page in self.context.pages if page not in self.previous]
 
 
 class DesktopBrowser:
-    """One lazy browser per app. Only the serial workflow worker uses Playwright."""
+    """Reuse an open browser or reopen the same profile on the workflow worker."""
 
     def __init__(self) -> None:
         self._stack = ExitStack()
@@ -90,17 +94,7 @@ class DesktopBrowser:
                     raise
         # Reopen only at the start of a new operation, never replay a running job.
         self.close()
-        context = self._launch(profile)
-        idle = context.pages[0] if context.pages else context.new_page()
-        if idle.url == "about:blank":
-            idle.set_content(
-                "<title>Mines Bursar Automation</title>"
-                "<main style='font:16px system-ui;color:#21314d;max-width:34em;margin:12vh auto'>"
-                "<h2>Mines Bursar Automation</h2>"
-                "<p>Keep this tab open to reuse Chrome. Return to the desktop app to start a workflow.</p>"
-                "<p>Close the desktop app to end this browser session.</p></main>"
-            )
-        return BrowserTabs.start(context)
+        return BrowserTabs.start(self._launch(profile), just_launched=True)
 
     @contextmanager
     def tabs(self, profile: AutomationBrowserProfile) -> Iterator[BrowserTabs]:
@@ -110,9 +104,14 @@ class DesktopBrowser:
         try:
             yield tabs
         finally:
-            for page in reversed(tabs.pages):
-                with suppress(PlaywrightError):
-                    page.close()
+            if tabs.previous.isdisjoint(tabs.context.pages):
+                # A clean shutdown lets Chrome save persistent sign-in data and
+                # release the profile. Never export cookies or restore task tabs.
+                self.close()
+            else:
+                for page in reversed(tabs.pages):
+                    with suppress(PlaywrightError):
+                        page.close()
 
 
 current_browser: ContextVar[DesktopBrowser | None] = ContextVar("desktop_browser", default=None)
@@ -128,7 +127,6 @@ def browser_tabs(profile: AutomationBrowserProfile) -> Iterator[BrowserTabs]:
         return
     standalone = DesktopBrowser()
     try:
-        context = standalone._launch(profile)
-        yield BrowserTabs(context, context.new_page(), frozenset())
+        yield BrowserTabs.start(standalone._launch(profile), just_launched=True)
     finally:
         standalone.close()

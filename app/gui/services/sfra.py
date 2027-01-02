@@ -81,7 +81,7 @@ def run_sfra(context: WorkflowContext) -> WorkflowResult:
         raise ValueError("Only an administrator can run SFRA Holds.")
     options = _options(context.parameters)
     report = context.progress.report
-    report("Opening Trailhead TEST in the shared Chrome window. Complete any sign-in or MFA prompts.")
+    report("Opening Trailhead TEST with the saved Chrome profile. Complete any sign-in or MFA prompts.")
     try:
         with preview.test_session() as page:
             review = review_test.run(page, **options, report=report)

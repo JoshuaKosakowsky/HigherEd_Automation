@@ -54,12 +54,18 @@ class TrailheadTests(unittest.TestCase):
         self.saved_login.return_value = login
         page = MagicMock()
         identifier, password, next_button, verify, prompt = (MagicMock() for _ in range(5))
+        keep_signed_in = MagicMock()
+        keep_signed_in.count.return_value = 1
+        keep_signed_in.is_checked.side_effect = lambda **_: keep_signed_in.check.called
+        checked_before_submit = []
+        verify.click.side_effect = lambda **_: checked_before_submit.append(keep_signed_in.check.called)
         for field in (identifier, password, next_button, verify, prompt):
             field.count.return_value = 1
             field.is_visible.return_value = True
         page.locator.side_effect = {
             'input[name="identifier"]:visible, input[type="password"]:visible': identifier,
             'input[name="identifier"]': identifier, 'input[type="password"]': password,
+            "label:visible": MagicMock(),
         }.__getitem__
         visible_link = MagicMock()
         visible_link.is_visible.return_value = True
@@ -67,7 +73,9 @@ class TrailheadTests(unittest.TestCase):
             "Next": next_button, "Verify": verify, "Verify with your password": prompt,
             "My Apps": visible_link, "Trailhead Test home": visible_link,
         }
-        page.get_by_role.side_effect = lambda role, *, name, exact: controls[name]
+        page.get_by_role.side_effect = lambda role, *, name, **_: (
+            keep_signed_in if role == "checkbox" else controls[name]
+        )
         redirects = iter(["https://my.mines.edu/signin/mfa", profile.settings.sso_start_url])
 
         def navigate(url, **kwargs):
@@ -81,6 +89,8 @@ class TrailheadTests(unittest.TestCase):
         next_button.click.assert_called_once()
         password.fill.assert_called_once_with(login.password)
         verify.click.assert_called_once()
+        keep_signed_in.check.assert_called_once()
+        self.assertEqual(checked_before_submit, [True])
         self.assertEqual(page.url, profile.experience_url)
 
     def test_startup_waits_through_mfa_and_transient_test_url_without_relaunch(self):
@@ -99,7 +109,15 @@ class TrailheadTests(unittest.TestCase):
         def tick(_):
             page.url = next(redirects)
 
-        def link(role, *, name, exact):
+        checkbox = MagicMock()
+        checkbox.count.return_value = 1
+        checkbox.is_checked.side_effect = lambda **_: checkbox.check.called
+
+        def link(role, *, name, **options):
+            if role == "checkbox":
+                checkbox.count.return_value = int(page.url == handoff)
+                return checkbox
+            exact = options["exact"]
             self.assertEqual((role, exact), ("link", True))
             result = MagicMock()
             result.is_visible.return_value = (
@@ -114,12 +132,15 @@ class TrailheadTests(unittest.TestCase):
         self.assertIs(preview._test_home(page.context), page)
         self.assertEqual(page.url, home + "/home")
         self.assertEqual([call.args[0] for call in page.goto.call_args_list], [dashboard, home])
+        checkbox.check.assert_called_once()
+        self.saved_login.assert_not_called()
         page.context.new_page.assert_not_called()
 
     def test_stalled_handoff_times_out_without_exposing_the_redirect(self):
         profile = load_department_profiles()["TEST"]
         page = MagicMock()
         page.url = profile.settings.sso_start_url
+        page.get_by_role.return_value.count.return_value = 0
         page.get_by_role.return_value.is_visible.return_value = True
 
         def navigate(url, **kwargs):

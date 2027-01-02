@@ -12,6 +12,8 @@ from playwright.sync_api import sync_playwright
 
 from banner.config import BANNER_URL, get_banner_profile
 from mymines.config import MINES_URL, get_mines_profile
+from mymines.sign_in import select_keep_signed_in
+from shared.browser_session import BrowserTabs
 
 
 NAV_TIMEOUT_MS = 180_000
@@ -138,7 +140,8 @@ def main() -> int:
         context.set_default_navigation_timeout(NAV_TIMEOUT_MS)
         context.set_default_timeout(NAV_TIMEOUT_MS)
 
-        page = context.new_page()
+        tabs = BrowserTabs.start(context, just_launched=True)
+        page = tabs.page
 
         print("Opening login page...")
 
@@ -151,13 +154,12 @@ def main() -> int:
                 page.goto(config.login_url, wait_until="load")
             except PlaywrightTimeoutError:
                 print("Navigation failed.")
-                print(f"Current URL: {page.url}")
                 context.close()
                 return 1
 
         print()
         print("Log in manually and complete 2FA.")
-        print("Select 'remember this device' if prompted.")
+        print("MyMines 'Keep me signed in' is selected automatically when available.")
         timeout_minutes = SESSION_TIMEOUT_SECONDS // 60
         print(
             "This window will auto-close after "
@@ -165,14 +167,22 @@ def main() -> int:
         )
         print()
 
-        start = time.time()
+        start = time.monotonic()
 
         while not done.is_set():
-            if time.time() - start >= SESSION_TIMEOUT_SECONDS:
+            if time.monotonic() - start >= SESSION_TIMEOUT_SECONDS:
                 print("Timeout reached. Closing browser.")
                 break
 
-            time.sleep(1)
+            for tab in tabs.pages:
+                select_keep_signed_in(tab)
+            if not tabs.pages:
+                break
+            try:
+                context.wait_for_event("close", timeout=300)
+                break
+            except PlaywrightTimeoutError:
+                pass
 
         context.close()
 

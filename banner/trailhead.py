@@ -10,7 +10,7 @@ from playwright.sync_api import Frame, Locator, Page
 
 from banner.config import BANNER_ADMIN_TEST_URL
 from mymines.navigation import is_experience_page, is_mines_dashboard, is_portal_location
-from mymines.sign_in import MyMinesSignIn
+from mymines.sign_in import MyMinesSignIn, select_keep_signed_in
 from shared.insights.config import InsightsDepartmentProfile, load_department_profiles
 from shared.workflow_errors import WorkflowUserError
 
@@ -49,11 +49,14 @@ def open_test_home(page: Page) -> None:
             opened_experience = True
             page.goto(profile.experience_url, wait_until="commit", timeout=min(60_000, remaining * 1000))
             continue
-        elif not opened_experience:
-            if sign_in is None:
+        else:
+            if not opened_experience and sign_in is None:
                 sign_in = MyMinesSignIn.for_prompt(page)
-            if sign_in is not None:
+            if not opened_experience and sign_in is not None:
                 sign_in.advance()
+            else:
+                # MFA can be the only prompt, including during the SSO handoff.
+                select_keep_signed_in(page)
         page.wait_for_timeout(300)
     raise WorkflowUserError(
         "Trailhead TEST Home did not appear within five minutes. Complete MyMines sign-in and MFA "

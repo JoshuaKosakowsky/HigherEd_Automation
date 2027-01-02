@@ -253,7 +253,7 @@ def test_session() -> Iterator[Page]:
 
 
 def wait_for_close(page: Page) -> None:
-    """The GUI keeps its browser open between jobs. Standalone runs own the window."""
+    """Finish GUI review when its tab closes. Standalone runs own the window."""
     if current_browser.get() is not None:
         if not page.is_closed():
             page.wait_for_event("close", timeout=0)

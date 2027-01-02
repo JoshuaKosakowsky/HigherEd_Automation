@@ -63,9 +63,10 @@ and the imported population against the exact exported IDs.
 
 Administrators open **Workflows → Assistant Bursar → SFRA Holds**.
 The card runs the [combined Python workflow](../../../workflows/sfra/review_test.py)
-in TEST from the desktop app. Connections and SFRA share the app's Chrome
-window and use separate tabs. Keep the **Mines Bursar Automation** tab open.
-The app can use the MyMines login saved in **Connections** on this computer.
+in TEST from the desktop app. Connections and SFRA share a local Chrome
+profile. Chrome can close between jobs. The next run reuses that profile
+and selects **Keep me signed in** when MyMines offers it. If sign-in is
+required, the app can use the login saved in **Connections** on this computer.
 Complete MFA or any remaining sign-in prompts in the SFRA tab.
 Allow up to five minutes for the redirects to finish. The
 automation checks both the configured TEST address and the visible

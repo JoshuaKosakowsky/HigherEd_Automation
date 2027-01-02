@@ -264,7 +264,7 @@ recipient safeguards are unchanged. See the
 Active app administrators have a **Connections** page. TEST is selected by
 default; choose TEST or PROD explicitly and click
 **Connect and sign in**. If the app needs a browser sign-in, it opens
-MyMines in a fresh tab in the shared automation window. Once
+MyMines directly in the automation browser. Once
 the MyMines dashboard appears, it opens the selected environment's configured
 Experience address, selects **Reporting**, and clicks **LAUNCH REPORTS** on the
 Insights card. If a page cannot be recognized, finish the sign-in or
@@ -314,13 +314,17 @@ they do not repeat configuration. **Check connection** never opens a browser.
 revokes the selected API session, not the MyMines browser session. Status text
 is a timestamped last check, not a guarantee that a session is still valid.
 
-Connections, SFRA Holds and other desktop Insights sign-ins share one live
-Chrome instance for the lifetime of the desktop app. The first browser
-operation opens it. Leave the **Mines Bursar Automation** tab open between
-jobs. Use the window only for automation. Each job opens its own tab and
-closes tabs created during that job. Closing Chrome manually lets the next
-browser operation start it again. The app never repeats an interrupted
-operation automatically. Exiting the desktop app closes its browser.
+Connections, SFRA Holds and other desktop Insights sign-ins share a dedicated
+Chrome profile. Each job reuses the automation window if available or opens
+Chrome directly to the task. The app closes task tabs when finished and
+shuts down Chrome if no earlier tabs remain. No tab needs to stay open
+between jobs. Closing Chrome during a job can interrupt it. The app never
+repeats an interrupted operation automatically.
+
+On MyMines, the app selects **Keep me signed in** or **Keep me logged in**
+when offered, even during manual sign-in. Chrome retains the site's persistent
+sign-in data across browser and app restarts. MyMines controls expiration
+and can still prompt for MFA. Separate device trust prompts stay manual.
 
 Standalone commands run in their own process. Close the desktop automation
 window before using a command that needs the same profile. TEST and PROD

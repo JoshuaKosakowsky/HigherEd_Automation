@@ -7,7 +7,7 @@ from urllib.parse import parse_qs, urlsplit
 
 from mymines.credentials import MyMinesCredential, MyMinesCredentialStore
 from mymines.navigation import is_experience_page, is_mines_dashboard
-from mymines.sign_in import MyMinesSignIn
+from mymines.sign_in import MyMinesSignIn, select_keep_signed_in
 from shared.browser_profile import get_automation_browser_profile
 from shared.browser_session import browser_tabs
 from shared.insights.auth import exchange_sso_jwt
@@ -162,6 +162,10 @@ def capture_sso_jwt(
                             break
                         if not opened_experience and active_page is page:
                             sign_in.advance()
+                        else:
+                            # A redirect or popup can request a separate sign-in
+                            # preference. Keep autofill confined to the launch tab.
+                            select_keep_signed_in(active_page)
                         if (
                             opened_experience and not opened_reporting
                             and is_experience_page(active_page, experience_url)
