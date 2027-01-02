@@ -6,6 +6,7 @@ import re
 from time import monotonic
 from urllib.parse import urlsplit
 
+from playwright.sync_api import Error as PlaywrightError
 from playwright.sync_api import Frame, Locator, Page
 
 from banner.config import BANNER_ADMIN_TEST_URL
@@ -13,6 +14,11 @@ from mymines.navigation import is_experience_page, is_mines_dashboard, is_portal
 from mymines.sign_in import MyMinesSignIn, select_keep_signed_in
 from shared.insights.config import InsightsDepartmentProfile, load_department_profiles
 from shared.workflow_errors import WorkflowUserError
+
+
+_BANNER_TITLE = re.compile(r"^Banner Search\b", re.I)
+_SEARCH_LABEL = re.compile(r"^(?:Search(?: for Pages| Banner)?|Banner Search)(?:…|\.\.\.)?$", re.I)
+_OTHER_CARD = re.compile(r"^(?!(?:Banner Search\b|Search for Pages$))", re.I)
 
 
 def _test_profile(
@@ -77,21 +83,88 @@ def return_to_test_home(page: Page) -> None:
     page.goto(_test_profile().experience_url, wait_until="domcontentloaded", timeout=60_000)
 
 
-def _search_box(page: Page, experience_url: str) -> tuple[Frame, Locator]:
-    # Some cards render their content inside a frame, separate from the card title.
-    deadline = monotonic() + 45
+def _search_fields(card: Frame | Locator) -> Locator:
+    field = card.get_by_placeholder(_SEARCH_LABEL)
+    for role in ("combobox", "searchbox", "textbox"):
+        field = field.or_(card.get_by_role(role, name=_SEARCH_LABEL))
+    return field.and_(card.locator("input:visible:enabled:not([readonly])"))
+
+
+def _banner_cards(page: Page) -> dict[Frame, Frame | Locator]:
+    """Scope search to the card, including content hosted in its own iframe."""
+    cards: dict[Frame, Frame | Locator] = {}
+    for frame in page.frames:
+        if frame in cards or frame.is_detached():
+            continue
+        title = frame.get_by_text(_BANNER_TITLE)
+        prompt = frame.get_by_text("Search for Pages", exact=True)
+        marker = title.or_(prompt).filter(visible=True)
+        if not marker.count():
+            continue
+        # Stop at a card boundary even if the input hasn't mounted yet.
+        # Searching the entire dashboard can pick up a different card's input.
+        card = marker.locator(
+            "xpath=ancestor::*[self::article or self::section or @role='region' "
+            "or .//input or .//iframe][1]"
+        )
+        if frame == page.main_frame:
+            # A dashboard wrapper can also be the first ancestor containing
+            # an input if a sibling card or the global search loads first.
+            card = card.and_(frame.locator(":not(html, body, main)")).filter(
+                has_not=frame.get_by_role("heading", level=2, name=_OTHER_CARD),
+            ).filter(has_not=frame.locator("header input, nav input, [role=banner] input"))
+        cards[frame] = card
+        for container in card.locator("iframe:visible").element_handles():
+            child = container.content_frame()
+            if child is not None:
+                cards[child] = child
+    return cards
+
+
+def _search_box(page: Page, experience_url: str, *, code: str) -> tuple[Frame, Locator]:
+    deadline = monotonic() + 120
+    selected_home = False
+    reason = "The Banner Search card did not appear."
     while monotonic() < deadline:
-        if is_experience_page(page, experience_url):
-            for frame in page.frames:
-                title = frame.get_by_text(re.compile(r"^Banner Search\b", re.I))
-                prompt = frame.get_by_text("Search for Pages", exact=True)
-                if not title.or_(prompt).filter(visible=True).count():
-                    continue
-                search = frame.get_by_placeholder("Search", exact=True).filter(visible=True)
-                if search.count() == 1:
-                    return frame, search
-        page.wait_for_timeout(250)
-    raise WorkflowUserError("Could not identify a unique Banner Search field on Trailhead TEST Home.")
+        if not is_experience_page(page, experience_url):
+            raise WorkflowUserError(f"Left Trailhead TEST before the {code} search.")
+        # The portal's Home link is also present on Reporting and Designer.
+        # A previous Insights visit can leave another dashboard tab selected.
+        home = page.get_by_role("tab", name="Home", exact=True).filter(visible=True)
+        if home.count() == 1 and home.get_attribute("aria-selected", timeout=1_000) == "false":
+            if not selected_home and home.is_enabled():
+                verify_test_page(page)
+                home.click(timeout=5_000)
+                selected_home = True
+            reason = "The Home tab did not become active."
+        else:
+            try:
+                cards = _banner_cards(page)
+                count = 0
+                match = None
+                for frame, card in cards.items():
+                    fields = _search_fields(card)
+                    if size := fields.count():
+                        count += size
+                        match = frame, fields
+                # Keep a strict locator so a late second match cannot be
+                # resolved by position between discovery and fill.
+                if count == 1 and match and match[1].is_editable(timeout=1_000):
+                    return match
+                if count > 1:
+                    reason = "Multiple Banner Search fields matched."
+                elif cards:
+                    reason = "The Banner Search card appeared but its search field was not ready."
+                else:
+                    reason = "The Banner Search card did not appear."
+            except PlaywrightError:
+                # Experience can replace a loading card or detach its iframe.
+                # Only repeat discovery, never a form search or submission.
+                if page.is_closed():
+                    raise WorkflowUserError(f"Trailhead TEST closed before the {code} search.") from None
+                reason = "The Banner Search card could not be read."
+        page.wait_for_timeout(300)
+    raise WorkflowUserError(f"Could not search for {code} on Trailhead TEST Home. {reason}")
 
 
 def verify_test_form(frame: Frame, form: str) -> None:
@@ -121,8 +194,9 @@ def open_test_form(page: Page, form: str, *, job: str | None = None) -> Frame:
     if not re.fullmatch(r"[A-Z0-9]{7}", search_code):
         raise ValueError("Expected a seven-character Banner form code.")
     experience = _test_profile().experience_url
-    frame, search = _search_box(page, experience)
-    search.fill(search_code)
+    frame, search = _search_box(page, experience, code=search_code)
+    verify_test_page(page)
+    search.fill(search_code, timeout=5_000)
     result = frame.get_by_text(
         re.compile(rf"^(?:{search_code}\b|.*\({search_code}\)$)", re.I)
     ).filter(visible=True)

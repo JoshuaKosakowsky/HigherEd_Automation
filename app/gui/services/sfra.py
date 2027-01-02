@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import date, datetime, timedelta
+import logging
 from pathlib import Path
 from typing import Any, Mapping
 
@@ -90,7 +91,10 @@ def run_sfra(context: WorkflowContext) -> WorkflowResult:
                 preview.wait_for_close(review.review_page or page)
             return _result(review)
     except WorkflowUserError as error:
-        # The executor logs tracebacks. Keep only the workflow's staff-safe explanation.
+        # GLAEXTR is opened several times. Record which step stopped without
+        # carrying the underlying Playwright traceback into the GUI log.
+        if update := context.progress.snapshot:
+            logging.getLogger("highered_automation.gui").info("SFRA TEST stopped during %s", update.stage)
         raise WorkflowUserError(str(error)) from None
     except InsightsConfigurationError:
         raise WorkflowUserError("Check the department's Trailhead and Insights TEST configuration.") from None

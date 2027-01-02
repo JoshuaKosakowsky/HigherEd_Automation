@@ -15,6 +15,80 @@ from shared.workflow_errors import WorkflowUserError
 from workflows.sfra import preview
 
 
+class BannerSearchTests(unittest.TestCase):
+    def setUp(self):
+        self.experience = load_department_profiles()["TEST"].experience_url
+        self.page = MagicMock(url=self.experience + "/")
+        self.page.is_closed.return_value = False
+        self.home = self.page.get_by_role.return_value.filter.return_value
+        self.home.count.return_value = 1
+        self.home.get_attribute.return_value = "true"
+        self.clock = self.enterContext(patch.object(trailhead, "monotonic", side_effect=[0, 1, 121]))
+        self.frame, self.card, self.field = MagicMock(), MagicMock(), MagicMock()
+        self.field.count.return_value = 1
+        self.field.is_editable.return_value = True
+        self.fields = self.enterContext(patch.object(trailhead, "_search_fields", return_value=self.field))
+
+    def find(self):
+        return trailhead._search_box(self.page, self.experience, code="GLAEXTR")
+
+    def test_returns_from_reporting_once_and_waits_for_slow_card(self):
+        self.clock.side_effect = [0, 1, 2, 3, 55, 70, 100]
+        self.home.get_attribute.side_effect = ["false", "false", "true", "true", "true", "true"]
+        self.field.is_editable.side_effect = [False, True]
+        cards = {self.frame: self.card}
+        with patch.object(trailhead, "_banner_cards", side_effect=[
+            {}, PlaywrightError("detached frame"), cards, cards,
+        ]):
+            self.assertEqual(self.find(), (self.frame, self.field))
+        self.page.get_by_role.assert_called_with("tab", name="Home", exact=True)
+        self.home.click.assert_called_once()
+        self.fields.assert_called_with(self.card)
+        self.field.fill.assert_not_called()
+
+    def test_parent_card_can_host_search_inside_a_separate_frame(self):
+        self.page.main_frame = self.frame
+        child = MagicMock()
+        self.page.frames = [self.frame, child]
+        self.frame.is_detached.return_value = False
+        marker = self.frame.get_by_text.return_value.or_.return_value.filter.return_value
+        marker.count.return_value = 1
+        marker.locator.return_value.and_.return_value.filter.return_value.filter.return_value = self.card
+        iframe = MagicMock()
+        iframe.content_frame.return_value = child
+        self.card.locator.return_value.element_handles.return_value = [iframe]
+        empty = MagicMock()
+        empty.count.return_value = 0
+        self.fields.side_effect = lambda scope: self.field if scope is child else empty
+        self.assertEqual(self.find(), (child, self.field))
+        self.home.click.assert_not_called()
+
+    def test_missing_card_unready_input_and_ambiguous_search_stop_before_typing(self):
+        for cards, count, reason in (
+            ({}, 0, "did not appear"),
+            ({self.frame: self.card}, 0, "not ready"),
+            ({self.frame: self.card}, 2, "Multiple"),
+            ({self.frame: self.card, MagicMock(): MagicMock()}, 1, "Multiple"),
+        ):
+            with self.subTest(reason=reason, count=count), patch.object(trailhead, "_banner_cards", return_value=cards):
+                self.clock.side_effect = [0, 1, 121]
+                self.field.count.return_value = count
+                with self.assertRaisesRegex(WorkflowUserError, f"GJRPSIM.*{reason}"):
+                    trailhead.open_test_form(self.page, "GJAPCTL", job="GJRPSIM")
+                self.field.fill.assert_not_called()
+
+    def test_never_searches_a_production_tab_or_fills_after_a_redirect(self):
+        prod = load_department_profiles()["PROD"].experience_url
+        self.page.url = prod
+        with self.assertRaisesRegex(WorkflowUserError, "Trailhead TEST"):
+            self.find()
+        self.page.get_by_role.assert_not_called()
+        with patch.object(trailhead, "_search_box", return_value=(self.frame, self.field)):
+            with self.assertRaisesRegex(WorkflowUserError, "outside Trailhead TEST"):
+                trailhead.open_test_form(self.page, "SOAHOLD")
+        self.field.fill.assert_not_called()
+
+
 class TrailheadTests(unittest.TestCase):
     def setUp(self):
         self.saved_login = self.enterContext(patch.object(MyMinesCredentialStore, "load", return_value=None))

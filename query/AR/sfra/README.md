@@ -73,6 +73,13 @@ automation checks both the configured TEST address and the visible
 **Trailhead Test home** link before opening Banner. If sign-in times out
 or opens Trailhead PROD, the run stops before the first Banner lookup.
 
+Before each form or job search, the app selects **Home** if another
+dashboard tab is active. It allows up to two minutes for one editable
+field in the **Banner Search** card, including embedded card content.
+It ignores other dashboard search boxes. If discovery fails, the error
+identifies the requested code and the GUI log records the workflow stage.
+Check that stage and any existing Banner job before repeating a run.
+
 | TEST action | What the automation does |
 | --- | --- |
 | Prepare my account for review (default) | Use the signed-in Banner operator, prepare a fresh import and open the schedule preview. |
@@ -358,9 +365,11 @@ checks the expected day count and hold settings without re-entering them.
    errors. Check for a pending draft before and after inspecting the blocks.
 2. Click **Save** once. Require a fresh **Ready to publish.** message,
    disabled **Save** and enabled **Publish** on the same workflow.
-3. Click **Publish**. Confirm **OK TO PUBLISH** only in a single
-   **Ready to Publish** dialog naming **Bursar - SFRA** and offering
-   no scheduling or execution options.
+3. Click **Publish** once. Allow up to 30 seconds for **OK TO PUBLISH**.
+   Confirm only within a single **Ready to Publish** panel naming
+   **Bursar - SFRA**, with **Cancel** and no scheduling, execution or
+   data entry options. If the panel has no dialog role, also require its
+   **Ready to Publish** heading and **Close** button.
 4. Require a fresh **Process published successfully.** message on that
    TEST workflow. Stop there. **Publish** may remain enabled afterward.
 
@@ -369,6 +378,13 @@ check stops before Save. If the dialog names another workflow, the saved
 draft remains unconfirmed. After a timeout or interruption, check the
 workflow status in TEST before retrying. The command never retries a save
 or publication automatically.
+
+If the combined desktop run stops here after saving, it has already
+reconciled GLAEXTR against the imported CSV. Keep the original CSV and
+check the saved workflow version in TEST. Fresh preparation repeats the
+import. **Schedule and verify my reviewed CSV** requires an already
+published workflow and submits a schedule, so it is unsuitable for
+reviewing an unpublished draft.
 
 ### Review a one-time TEST schedule
 

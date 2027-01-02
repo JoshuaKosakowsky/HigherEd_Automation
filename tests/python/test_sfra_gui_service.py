@@ -156,3 +156,18 @@ class SfraGuiServiceTests(unittest.TestCase):
         self.assertNotIn("private browser details", "".join(traceback.format_exception(caught.exception)))
         self.workflow.assert_called_once()
         self.wait.assert_not_called()
+
+    def test_banner_search_failure_logs_the_stage_without_browser_details_or_replay(self):
+        def stop(page, *, report, **options):
+            report("Rechecking GLAEXTR and preparing the TEST schedule for review")
+            raise WorkflowUserError("Could not search for GLAEXTR on Trailhead TEST Home.") from (
+                PlaywrightTimeout("private browser details")
+            )
+
+        self.workflow.side_effect = stop
+        with self.assertLogs("highered_automation.gui", "INFO") as log, self.assertRaises(WorkflowUserError) as error:
+            self.launch(SfraAction.REVIEW)
+        self.assertIn("Rechecking GLAEXTR", log.output[0])
+        self.assertNotIn("private browser details", "".join(log.output + traceback.format_exception(error.exception)))
+        self.workflow.assert_called_once()
+        self.wait.assert_not_called()

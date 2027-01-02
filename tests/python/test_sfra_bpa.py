@@ -305,6 +305,9 @@ class PublicationTests(DesignerFixture):
         self.search.input_value.return_value = bpa.HOLD_TYPE
         self.errors.count.return_value = 0
         self.save, self.publish, self.confirm, self.cancel = (MagicMock() for _ in range(4))
+        self.action, self.close, self.panel_heading = (MagicMock() for _ in range(3))
+        self.action.count.return_value = 0
+        self.panel_heading.is_visible.return_value = False
         self.workflow_rows = MagicMock()
         self.ready, self.success, self.modal = (MagicMock() for _ in range(3))
         self.ready.count.return_value = self.success.count.return_value = 0
@@ -336,6 +339,7 @@ class PublicationTests(DesignerFixture):
             return self.workflow_rows
         if role == "button" and hasattr(name, "fullmatch"):
             for label, button in (("SAVE", self.save), ("PUBLISH", self.publish),
+                                  ("OK TO PUBLISH", self.action),
                                   ("Modeler Error Panel and Upgrade", self.errors)):
                 if name.fullmatch(label):
                     return button
@@ -348,10 +352,16 @@ class PublicationTests(DesignerFixture):
         notice.filter.return_value = notice
         return notice
 
-    def confirmation_button(self, role, *, name):
+    def confirmation_button(self, role, *, name, level=None):
+        if role == "heading":
+            self.assertEqual(level, 2)
+            self.assertTrue(name.fullmatch("Ready to Publish Close"))
+            return self.panel_heading
         self.assertEqual(role, "button")
         if name.fullmatch("OK TO PUBLISH"):
             return self.confirm
+        if name.fullmatch("Close"):
+            return self.close
         self.assertIsNotNone(name.fullmatch("CANCEL"))
         return self.cancel
 
@@ -533,10 +543,54 @@ class PublicationTests(DesignerFixture):
         self.confirm.click.assert_not_called()
 
     def test_missing_confirmation_dialog_is_not_retried(self):
-        self.modal.wait_for.side_effect = PlaywrightTimeout("private")
-        with self.assertRaisesRegex(WorkflowUserError, "No confirmation attempted"):
+        self.action.wait_for.side_effect = PlaywrightTimeout("private")
+        with self.assertRaisesRegex(WorkflowUserError, "OK TO PUBLISH.*No confirmation attempted"):
             bpa.save_and_publish(self.page, 120)
         self.assertEqual(self.events, ["save", "ready", "publish"])
+        self.confirm.click.assert_not_called()
+
+    def test_publish_click_timeout_is_distinct_from_missing_dialog_and_never_retried(self):
+        self.publish.click.side_effect = PlaywrightTimeout("private")
+        with self.assertRaisesRegex(WorkflowUserError, "Publish button.*No confirmation attempted") as caught:
+            bpa.save_and_publish(self.page, 120)
+        self.assertNotIn("private", str(caught.exception))
+        self.publish.click.assert_called_once()
+        self.action.wait_for.assert_not_called()
+        self.confirm.click.assert_not_called()
+
+    def test_container_with_heading_and_close_uses_only_verified_confirmation(self):
+        panel = self.modal
+        self.modal = MagicMock()
+        self.modal.count.return_value = 0
+        self.action.locator.return_value = panel
+        self.title.is_visible.return_value = False
+        self.panel_heading.is_visible.return_value = True
+        bpa.save_and_publish(self.page, 120)
+        self.assertEqual(self.events, ["save", "ready", "publish", "confirm", "receipt"])
+        self.action.wait_for.assert_called_once_with(state="visible", timeout=30_000)
+        self.action.click.assert_not_called()
+
+    def test_unverified_container_or_preexisting_publish_action_never_confirms(self):
+        self.action.count.return_value = 1
+        with self.assertRaisesRegex(WorkflowUserError, "Nothing saved"):
+            bpa.save_and_publish(self.page, 120)
+        self.save.click.assert_not_called()
+        self.publish.click.assert_not_called()
+        self.action.count.return_value = 0
+        panel = self.modal
+        self.modal = MagicMock()
+        self.modal.count.return_value = 0
+        self.action.locator.return_value = panel
+        for check, invalid, normal in (
+            (self.close.is_visible, False, True), (self.workflow.is_visible, False, True),
+            (self.execution.count, 1, 0), (panel.count, 0, 1),
+        ):
+            self.set_saved(False)
+            check.return_value = invalid
+            with self.assertRaisesRegex(WorkflowUserError, "dialog"):
+                bpa.save_and_publish(self.page, 120)
+            check.return_value = normal
+        self.action.click.assert_not_called()
         self.confirm.click.assert_not_called()
 
     def test_missing_final_receipt_does_not_republish(self):

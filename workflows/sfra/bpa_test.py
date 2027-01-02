@@ -253,22 +253,42 @@ def button(scope: Page | Locator, label: str) -> Locator:
 
 
 def _publication_confirmation(page: Page, original_url: str) -> Locator:
-    # The modal hides the Designer heading from assistive technology. Require
-    # the current TEST URL and the exact workflow name inside this dialog.
-    dialogs = page.locator('[role="dialog"]:visible, [aria-modal="true"]:visible, [role="alertdialog"]:visible')
-    dialogs.wait_for(timeout=10_000)
+    # The shell can render before the actions. Wait for the exact action, but
+    # never click this page-wide locator. Only a verified panel can supply it.
+    action = button(page, "OK TO PUBLISH")
+    try:
+        action.wait_for(state="visible", timeout=30_000)
+    except PlaywrightTimeout:
+        raise WorkflowUserError(
+            "Saved the TEST draft but OK TO PUBLISH did not appear in time. No confirmation attempted."
+        ) from None
     _same_workflow(page, original_url)
-    confirm = button(dialogs, "OK TO PUBLISH")
-    summary = " ".join(dialogs.inner_text().split())
+    panel = page.locator(
+        '[role="dialog"]:visible, [aria-modal="true"]:visible, [role="alertdialog"]:visible, dialog[open]:visible'
+    )
+    if not panel.count():
+        # TEST can expose just a container with an h2 and a Close button.
+        # Restrict the fallback to the enclosing panel.
+        panel = action.locator(
+            "xpath=ancestor::*[.//h2[starts-with(normalize-space(.), 'Ready to Publish')]]"
+            "[1][not(self::html or self::body or self::main)]"
+        )
+        if panel.count() != 1 or not button(panel, "Close").is_visible():
+            raise WorkflowUserError("Unrecognized TEST publication dialog. No confirmation attempted.")
+    if panel.count() != 1:
+        raise WorkflowUserError("Multiple TEST dialogs are open. No confirmation attempted.")
+    confirm = button(panel, "OK TO PUBLISH")
+    summary = " ".join(panel.inner_text(timeout=3_000).split())
+    title = panel.get_by_text("Ready to Publish", exact=True)
+    heading = panel.get_by_role("heading", level=2, name=re.compile(r"^Ready to Publish(?: Close)?$"))
     if (
-        dialogs.count() != 1
-        or not dialogs.get_by_text("Ready to Publish", exact=True).is_visible()
+        not (title.is_visible() or heading.is_visible())
         or not re.search(rf"\bName:\s*{re.escape(WORKFLOW)}\s*Description:", summary)
-        or not dialogs.get_by_text(WORKFLOW, exact=True).is_visible()
-        or not button(dialogs, "Cancel").is_visible()
+        or not panel.get_by_text(WORKFLOW, exact=True).is_visible()
+        or not button(panel, "Cancel").is_visible()
         or not confirm.is_visible()
-        or dialogs.get_by_text(re.compile(r"\b(?:schedule|run|execute|launch)\b", re.I)).count()
-        or dialogs.locator("input:visible, select:visible, textarea:visible, [role=checkbox]:visible").count()
+        or panel.get_by_text(re.compile(r"\b(?:schedule|run|execute|launch)\b", re.I)).count()
+        or panel.locator("input:visible, select:visible, textarea:visible, [role=checkbox]:visible").count()
     ):
         raise WorkflowUserError("Unexpected TEST publication dialog. Publication was not confirmed.")
     return confirm
@@ -284,7 +304,10 @@ def save_and_publish(page: Page, days: int) -> None:
 
     def require_pending_draft() -> None:
         _same_workflow(page, original_url)
-        if not save.is_enabled() or not publish.is_disabled() or ready.count() or published.count():
+        if (
+            not save.is_enabled() or not publish.is_disabled() or ready.count() or published.count()
+            or button(page, "OK TO PUBLISH").count()
+        ):
             raise WorkflowUserError("Expected a pending TEST draft without earlier receipts. Nothing saved.")
 
     require_pending_draft()
@@ -304,11 +327,17 @@ def save_and_publish(page: Page, days: int) -> None:
     if (
         not save.is_disabled() or not publish.is_enabled() or published.count()
         or button(page, "Modeler Error Panel and Upgrade").count()
+        or button(page, "OK TO PUBLISH").count()
     ):
         raise WorkflowUserError("The saved TEST draft is not ready to publish. Review the Designer.")
     print("TEST save confirmed. Checking the publication dialog.", flush=True)
     try:
-        publish.click(timeout=5_000)
+        publish.click(timeout=20_000)
+    except PlaywrightError:
+        raise WorkflowUserError(
+            "Saved the TEST draft but could not verify the Publish button click. No confirmation attempted."
+        ) from None
+    try:
         confirm = _publication_confirmation(page, original_url)
     except PlaywrightError:
         raise WorkflowUserError(
